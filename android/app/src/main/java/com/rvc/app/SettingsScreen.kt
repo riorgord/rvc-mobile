@@ -26,6 +26,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * 设置 tab:
@@ -99,6 +100,14 @@ fun SettingsScreen(
             ArrowPreference(
                 title = "后台运行设置",
                 summary = "省电策略设为「无限制」，避免锁屏或切后台后被冻结",
+                bottomAction = {
+                    Text(
+                        text = "墓碑 / NoActive 等冻结工具也需放行 RVC Mobile",
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.75f),
+                        modifier = Modifier.padding(top = 5.dp),
+                    )
+                },
                 onClick = { openAppDetailsSettings(context) },
             )
         }
