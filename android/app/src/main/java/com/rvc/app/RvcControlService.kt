@@ -165,11 +165,14 @@ class RvcControlService : Service() {
         override fun setEarMonitor(enabled: Boolean): String {
             checkCaller()
             RvcEarMonitor.setEnabled(this@RvcControlService, enabled)
+            val hp = RvcEarMonitor.findHeadphone(this@RvcControlService)
+            Log.i(TAG, "setEarMonitor enabled=$enabled saved=${RvcEarMonitor.isEnabled(this@RvcControlService)} " +
+                    "headphone=${hp?.type}/${hp?.productName}/id=${hp?.id}")
             RvcSidebarCache.writeAsync(this@RvcControlService)
             return JSONObject()
                 .put("ok", true)
                 .put("earMonitorEnabled", RvcEarMonitor.isEnabled(this@RvcControlService))
-                .put("earMonitorAvailable", RvcEarMonitor.findHeadphone(this@RvcControlService) != null)
+                .put("earMonitorAvailable", hp != null)
                 .toString()
         }
 

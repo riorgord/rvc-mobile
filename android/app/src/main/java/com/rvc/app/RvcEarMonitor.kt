@@ -11,6 +11,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.ArrayDeque
 
 /**
@@ -244,6 +246,7 @@ class EarMonitorSink(context: Context) {
     private fun writerLoop(at: AudioTrack) {
         try {
             var first = true
+            val maxWriteFloats = at.bufferCapacityInFrames.coerceAtLeast(1)
             while (true) {
                 val chunk: ByteArray
                 synchronized(lock) {
@@ -257,26 +260,42 @@ class EarMonitorSink(context: Context) {
                     if (!running) return
                     chunk = queue.removeFirst()
                 }
-                val written = try {
-                    at.write(chunk, 0, chunk.size, AudioTrack.WRITE_BLOCKING)
-                } catch (t: Throwable) {
-                    if (running) Log.w(TAG, "write failed: ${t.javaClass.simpleName}: ${t.message}")
-                    return
+                if (chunk.size < 4 || chunk.size % 4 != 0) {
+                    Log.w(TAG, "skip misaligned chunk bytes=${chunk.size}")
+                    continue
                 }
-                if (written <= 0) {
-                    if (!running) return
-                    Log.w(TAG, "write returned $written; stop monitor")
-                    stopInternal("write-failed")
-                    return
-                }
-                if (first) {
-                    first = false
-                    val routed = try { at.routedDevice } catch (_: Throwable) { null }
-                    Log.i(TAG, "monitor first write bytes=$written routed=${routed?.type ?: -1}")
-                    if (routed != null && !RvcEarMonitor.isHeadphoneDevice(routed)) {
-                        Log.w(TAG, "route is not headphone type=${routed.type}; stop to avoid howl")
-                        stopInternal("route-not-headphone")
+                // AudioTrack(ENCODING_PCM_FLOAT) 的 byte[] 重载永远返回
+                // ERROR_INVALID_OPERATION(-3)。必须转成 float[] 走 write(float[],...)；
+                // 输入 chunks 是小端 float32 mono。
+                val n = chunk.size / 4
+                val floats = FloatArray(n)
+                ByteBuffer.wrap(chunk).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(floats)
+                var offset = 0
+                while (offset < n) {
+                    val want = minOf(n - offset, maxWriteFloats)
+                    val written = try {
+                        at.write(floats, offset, want, AudioTrack.WRITE_BLOCKING)
+                    } catch (t: Throwable) {
+                        if (running) Log.w(TAG, "write failed: ${t.javaClass.simpleName}: ${t.message}")
                         return
+                    }
+                    if (written <= 0) {
+                        if (!running) return
+                        Log.w(TAG, "write returned $written offset=$offset/$n; stop monitor")
+                        stopInternal("write-failed")
+                        return
+                    }
+                    offset += written
+                    if (first) {
+                        first = false
+                        val routed = try { at.routedDevice } catch (_: Throwable) { null }
+                        Log.i(TAG, "monitor first write frames=$written bytes=${written * 4} " +
+                                "routed=${routed?.type ?: -1}/${routed?.productName ?: "-"}")
+                        if (routed != null && !RvcEarMonitor.isHeadphoneDevice(routed)) {
+                            Log.w(TAG, "route is not headphone type=${routed.type}; stop to avoid howl")
+                            stopInternal("route-not-headphone")
+                            return
+                        }
                     }
                 }
                 val now = SystemClock.elapsedRealtime()
