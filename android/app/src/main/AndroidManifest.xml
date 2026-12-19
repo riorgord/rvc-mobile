@@ -12,9 +12,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- Android 14+ 麦克风前台服务类型 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- m1:2 替换线路引擎前台服务(不直接采麦,走 specialUse 类型) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- M2 实时变声:麦克风采集 + 音频输出 -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- m1 替换原版变声:用 AudioManager.setParameters 触发系统变声(YouMe/旧 ABI) -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- 常驻通知(MIUI 防杀) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
@@ -37,6 +40,23 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- m1:2 替换线路前台服务骨架（常驻通知 + 显式开关）
+             m3:2:对 LSPosed 侧栏模块(system uid)开放显式启动/停止;角色/参数随 Intent 传入。 -->
+        <service
+            android:name=".VoiceChangeService"
+            android:exported="true"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="voice_change_engine" />
+        </service>
+
+        <!-- m3:2 侧栏控制服务:角色/参数/状态查询 + 长按试听(麦克风 FGS)。仅绑定/显式启动。 -->
+        <service
+            android:name=".RvcControlService"
+            android:exported="true"
+            android:foregroundServiceType="microphone" />
 
     </application>
 

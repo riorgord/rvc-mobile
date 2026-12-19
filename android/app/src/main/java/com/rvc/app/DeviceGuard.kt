@@ -1,35 +1,25 @@
 package com.rvc.app
 
 import android.os.Build
-import java.io.File
 
 /**
- * 机架设备兼容性拦截(保守策略)。
+ * 注入模块安装前的设备兼容性守卫（M3 / 小米变声库替换线路）。
  *
- * 判定依据(2026-09-26 定稿,用户确认):
- *   红(纯拦截)   = 无 root / 非官方内核 / AIDL core(无 audio.primary.*.so)
- *   黄(勾选放行)  = KSU 环境 / 非 Android 12(legacy/HIDL 未实测)
- *   绿(直接放行)  = A12 + 官方内核 + Magisk + 存在 audio.primary.so(不限机型)
+ * 旧 HAL 机架已退役：不再检查 audio.primary.*.so、音频 HAL 代际（AIDL/HIDL/LEGACY）
+ * 或内核后缀；新模块直接替换 audioserver 运行时加载的小米变声处理库
+ * （libvoicechange / libXiaoMiMagicVoice / libYouMeMagicVoiceEngine），
+ * 因此只要求 root + 系统存在目标小米变声库，不再关心音频 HAL 代际。
  *
- * 已验证基线:K50U(22081212C) 官方内核 5.10.81-android12-9-00001-g6cd504626bae,
- *   A12(SDK31) / MIUI13(V130) / Magisk。
+ * 判定：
+ *   红（纯拦截）  = 无 root / 未检测到小米变声库（模块无法生效）
+ *   黄（勾选放行）= KernelSU 环境（KSU 挂载路径尚待 K80P 真机验证）/ 非 Android 12
+ *   绿（直接放行）= Magisk + 小米变声库存在 + Android 12（基线 K50U / MIUI13）
  *
- * 经验教训来源:非官方内核(如 4.19.325-Rebirth、6.6.77-Jianke-Jiangnan)
- *   会导致音频 dlkm 加载失败或行为不可控(K40/K80P 翻车);AIDL core 不加载
- *   audio.primary.*.so,wrapper 无效(K80 M1 通但 M2a 枚举未闭环)。
- *
- * 权限设计(App 域 SELinux 限制):
- *   - /proc/version、/product/bin/magisk 等 App 可直接读
- *   - /vendor/lib64/hw 的 listFiles 可能被 SELinux 拒绝 → 三态探测
- *   - 有 root 时优先用 su 探测(可靠);无 root 时文件直读,读不到按 SDK 兜底
- *     (Android 12 及以下不存在 AIDL core 音频,可视为 legacy 存在)
+ * 已验证基线:Redmi K50 Ultra (22081212C) / Android 12 (SDK 31) / MIUI13 (V130) / Magisk。
  */
 object DeviceGuard {
 
     enum class Tier { GREEN, YELLOW, RED }
-
-    /** audio.primary 探测三态:存在 / 确认不存在 / 无法读取(权限受限)。 */
-    enum class ApState { EXISTS, NOT_FOUND, UNREADABLE }
 
     data class Check(
         val name: String,
@@ -42,22 +32,31 @@ object DeviceGuard {
         val checks: List<Check>,
         val redReasons: List<String>,
         val yellowReasons: List<String>,
-        val kernelVersion: String,
-        val halScheme: String,
         val rootType: String,
-        val apState: ApState,
+        val androidRelease: String,
+        val miuiVersion: String,
+        val targetLibs: String,
+    )
+
+    /** 新注入模块的 5 个目标替换路径（与 voicechange-hook/build_zip.py EXPECTED 一致）。 */
+    private val TARGET_LIBS = listOf(
+        "/system/lib64/libvoicechange.so",
+        "/system/lib64/libXiaoMiMagicVoice.so",
+        "/system_ext/lib64/libvoicechange.so",
+        "/system_ext/lib64/libXiaoMiMagicVoice.so",
+        "/system_ext/lib64/libYouMeMagicVoiceEngine.so",
     )
 
     // ---------------- 原始探测 ----------------
 
-    /** 执行 su 命令(KSU/Magisk su 路径候选),返回 (rc, output)。 */
-    fun suExec(cmd: String): Pair<Int, String> {
+    /** 执行 su 命令（KSU/Magisk su 路径候选），返回 (rc, output)。 */
+    private fun suExec(cmd: String): Pair<Int, String> {
         val candidates = listOf(
             "su",
             "/data/adb/ksu/bin/su",
             "/system/bin/su",
             "/system/xbin/su",
-            "/sbin/su"
+            "/sbin/su",
         )
         for (su in candidates) {
             try {
@@ -65,150 +64,80 @@ object DeviceGuard {
                 val out = p.inputStream.bufferedReader().readText()
                 val rc = p.waitFor()
                 if (rc == 0 || out.isNotBlank()) return rc to out
-            } catch (t: Throwable) {
-                // 这个 su 不存在/不可执行,试下一个
+            } catch (_: Throwable) {
+                // 这个 su 不存在/不可执行，试下一个
             }
         }
         return -1 to ""
     }
 
-    /**
-     * 内核版本字符串。
-     * 优先 System.getProperty("os.version")(= uname 的 UTS_RELEASE,含
-     * `-android12-` / 自定义昵称后缀,走 uname 系统调用,不被 SELinux 拦);
-     * 兜底读 /proc/version(MIUI 对 untrusted_app 禁读 proc_version,会失败)。
-     */
-    fun kernelVersion(): String {
-        val fromProp = try {
-            System.getProperty("os.version")?.trim().orEmpty()
-        } catch (t: Throwable) { "" }
-        if (fromProp.isNotBlank()) return fromProp
-        return try {
-            File("/proc/version").readText().trim()
-        } catch (t: Throwable) { "" }
-    }
-
-    /** 内核版本是否官方样式。
-     * 官方:GKI `-android<数字>-` 或 CAF `-perf-g<hash>`(K50U:
-     * `5.10.81-android12-9-00001-g6cd504626bae-ab8485363`)。
-     * 魔改:自定义 LOCALVERSION 昵称(`-Jianke-Jiangnan`、`-Rebirth-...`)。 */
-    fun isOfficialKernel(ver: String): Boolean {
-        if (ver.isBlank()) return false
-        // 官方 GKI:androidNN 出现在版本号里
-        if (Regex("""-android\d+[-.]""").containsMatchIn(ver)) return true
-        // 官方 CAF(Qualcomm):-perf-g<hash>
-        if (Regex("""-perf-g[0-9a-f]{7,}""").containsMatchIn(ver)) return true
-        // 常见官方后缀也带 -g<hash>
-        if (Regex("""\s-g[0-9a-f]{7,}""").containsMatchIn(ver)) return true
-        return false
-    }
-
-    /**
-     * root 类型:magisk / ksu / none。
-     * 1) 先查 App 可读的 Magisk 二进制路径(无需 su 授权)。
-     * 2) 查不到时试 su:能提权再区分 KSU(存在 /data/adb/ksu)。
-     */
+    /** root 类型：实际 su 提权成功后才认定；通过 /data/adb/ksu 区分 KSU/Magisk。 */
     fun rootType(): String {
-        val magiskPaths = listOf(
-            "/product/bin/magisk", "/system/bin/magisk", "/sbin/magisk",
-            "/debug_ramdisk/magisk",
-        )
-        for (p in magiskPaths) {
-            try { if (File(p).exists()) return "magisk" } catch (_: Throwable) {}
-        }
-        // 可读路径查不到 → su 探测(需要用户已授权本应用)
-        val (rc, _) = suExec("id")
-        if (rc == 0) {
+        val (rc, out) = suExec("id")
+        if (rc == 0 && out.contains("uid=0")) {
             val (rc2, _) = suExec("ls -d /data/adb/ksu 2>/dev/null")
-            if (rc2 == 0) return "ksu"
-            return "magisk"
+            return if (rc2 == 0) "ksu" else "magisk"
         }
         return "none"
     }
 
-    /**
-     * audio.primary 三态探测。
-     * 优先 su(有 root 时可靠);否则文件直读;全读不到 → UNREADABLE。
-     */
-    fun probeAudioPrimary(root: String): ApState {
-        // 1. su 路径(可靠,绕开 SELinux)
-        if (root != "none") {
-            val (rc, out) = suExec(
-                "ls /vendor/lib64/hw/audio.primary.*.so /vendor/lib/hw/audio.primary.*.so " +
-                "/system/lib64/hw/audio.primary.*.so /system/lib/hw/audio.primary.*.so 2>/dev/null | " +
-                "grep -v 'audio.primary.default.so' | head -1"
-            )
-            if (rc == 0 && out.isNotBlank()) return ApState.EXISTS
-            if (rc == 0) return ApState.NOT_FOUND
-            // rc != 0:su 失败,降级文件直读
-        }
-        // 2. 文件直读(App 域可能被 SELinux 拒绝)
-        val dirs = listOf("/vendor/lib64/hw", "/vendor/lib/hw", "/system/lib64/hw", "/system/lib/hw")
-        var anyReadable = false
-        for (d in dirs) {
-            try {
-                val f = File(d)
-                if (!f.isDirectory) continue
-                val kids = f.listFiles() ?: continue  // null = 无读权限
-                anyReadable = true
-                for (child in kids) {
-                    val n = child.name
-                    if (n.startsWith("audio.primary.") && n.endsWith(".so")
-                        && n != "audio.primary.default.so") return ApState.EXISTS
-                }
-            } catch (_: Throwable) {}
-        }
-        return if (anyReadable) ApState.NOT_FOUND else ApState.UNREADABLE
+    private fun readProp(name: String): String = try {
+        val p = ProcessBuilder("getprop", name).redirectErrorStream(true).start()
+        val value = p.inputStream.bufferedReader().use { it.readText() }.trim()
+        p.waitFor()
+        value
+    } catch (_: Throwable) {
+        ""
     }
 
-    fun sdkInt(): Int = Build.VERSION.SDK_INT
+    private fun miuiLabel(): String {
+        val hyper = readProp("ro.mi.os.version.name")
+        if (hyper.isNotBlank()) return "HyperOS $hyper"
+        val miui = readProp("ro.miui.ui.version.name")
+        if (miui.isNotBlank()) return "MIUI $miui"
+        return "未知系统"
+    }
+
+    /** 检测系统里是否存在目标小米变声库（有 root 后通过 su 列出）。 */
+    private fun detectTargetLibs(root: String): List<String> {
+        if (root == "none") return emptyList()
+        val cmd = "ls " + TARGET_LIBS.joinToString(" ") + " 2>/dev/null"
+        val (_, out) = suExec(cmd)
+        if (out.isBlank()) return emptyList()
+        return out.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+    }
 
     // ---------------- 判定 ----------------
 
     fun evaluate(): Result {
-        val kv = kernelVersion()
-        val sdk = sdkInt()
         val rt = rootType()
-        val ap = probeAudioPrimary(rt)
-
-        // 无法读取时的 SDK 兜底:Android 12 及以下不存在 AIDL core 音频,
-        // 保守视为 legacy 存在(不因权限误拦);Android 13+ 无法验证 → 黄。
-        val apEffective: ApState = if (ap == ApState.UNREADABLE && sdk <= 31) {
-            ApState.EXISTS
-        } else ap
-        val apNote = if (ap == ApState.UNREADABLE)
-            "音频 HAL 无法读取(权限受限),按 SDK=$sdk 保守推断" else ""
+        val libs = detectTargetLibs(rt)
+        val sdk = Build.VERSION.SDK_INT
+        val miui = miuiLabel()
+        val androidRelease = "Android ${Build.VERSION.RELEASE} (SDK=$sdk)"
+        val libsFound = libs.isNotEmpty()
+        val libsDetail = if (libsFound) libs.joinToString(", ") else "未检测到（5 个目标路径均缺失）"
 
         val checks = listOf(
             Check("root", rt, rt != "none"),
-            Check("内核", if (kv.isBlank()) "(读取失败)" else "official=${isOfficialKernel(kv)}", isOfficialKernel(kv)),
-            Check("audio.primary", when (apEffective) {
-                ApState.EXISTS -> "存在(LEGACY/HIDL)"
-                ApState.NOT_FOUND -> "不存在(AIDL)"
-                ApState.UNREADABLE -> "无法读取"
-            }, apEffective == ApState.EXISTS),
-            Check("Android", "SDK=$sdk", sdk == 31),
+            Check("小米变声库", libsDetail, libsFound),
+            Check("系统", "$miui / $androidRelease", sdk == 31),
         )
 
         val red = mutableListOf<String>()
         val yellow = mutableListOf<String>()
 
         if (rt == "none") {
-            red += "未检测到 root(Magisk/KSU 均不存在)"
-        } else if (rt == "ksu") {
-            yellow += "KernelSU 环境:与 Magisk 行为差异较大,未经广泛测试"
+            red += "未获得 root 授权（需 Magisk 或 KernelSU，并允许本应用）"
         }
-        if (!isOfficialKernel(kv)) {
-            red += if (kv.isBlank()) "无法读取内核版本(/proc/version)"
-            else "检测到非官方内核:${kv.take(80)}"
+        if (rt != "none" && !libsFound) {
+            red += "未检测到小米变声库（libvoicechange / libXiaoMiMagicVoice / libYouMeMagicVoiceEngine），注入模块无法生效"
         }
-        when (apEffective) {
-            ApState.NOT_FOUND -> red += "音频 HAL 为 AIDL core(无 audio.primary.*.so),wrapper 无法生效"
-            ApState.UNREADABLE -> yellow += apNote + ",无法确认是否为 AIDL,若为 AIDL 设备机架将无法工作"
-            ApState.EXISTS -> {}
+        if (rt == "ksu") {
+            yellow += "KernelSU 环境：KSU 挂载路径尚待真机验证（规划 K80P 验证）"
         }
         if (sdk != 31) {
-            yellow += "Android ${Build.VERSION.RELEASE}(SDK=$sdk) 未经实测,仅在 Android 12 验证"
+            yellow += "$androidRelease / $miui 未经本机验证（基线为 Android 12 / MIUI 13）"
         }
 
         val tier = when {
@@ -216,12 +145,15 @@ object DeviceGuard {
             yellow.isNotEmpty() -> Tier.YELLOW
             else -> Tier.GREEN
         }
-        return Result(tier, checks, red, yellow, kv, halSchemeLabel(apEffective, sdk), rt, ap)
-    }
-
-    private fun halSchemeLabel(ap: ApState, sdk: Int): String = when (ap) {
-        ApState.EXISTS -> if (sdk <= 30) "HIDL" else "LEGACY/HIDL"
-        ApState.NOT_FOUND -> "AIDL"
-        ApState.UNREADABLE -> "UNKNOWN"
+        return Result(
+            tier = tier,
+            checks = checks,
+            redReasons = red,
+            yellowReasons = yellow,
+            rootType = rt,
+            androidRelease = androidRelease,
+            miuiVersion = miui,
+            targetLibs = if (libsFound) libs.joinToString(", ") else "未检测到",
+        )
     }
 }

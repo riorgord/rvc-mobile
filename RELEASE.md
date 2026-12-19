@@ -1,14 +1,14 @@
 # RELEASE 发布检查清单(RVC Mobile)
 
 > 本文档是**发布前逐项核对清单**(C 类),不是使用说明(见 README.md)。
-> 状态:0.1.1a(开发中,未正式发布)
+> 状态:0.1.3a(开发中,未正式发布)
 
 ## 1. 版本与构建
 
 - [ ] `android/app/build.gradle.kts`:versionCode / versionName 与本次发布一致
-  - 当前:versionCode 6,versionName 0.1.1a
+  - 当前:versionCode 8,versionName 0.1.3a
   - 规则:versionCode 单调递增;versionName 语义化 + 后缀(a=开发/b=测试/空=正式)
-- [ ] 设置页「关于」显示的版本号与 build.gradle 一致(SettingsScreen.kt 硬编码,需同步改)
+- [x] 设置页「关于」显示的版本号从 PackageManager 动态读取（不再硬编码，随 build.gradle 变化）
 - [ ] `gradlew :app:assembleRelease` 构建通过(签名见下)
 
 ## 2. 签名
@@ -39,26 +39,38 @@
 | APK(release) | `gradlew :app:assembleRelease` | 主分发物 |
 | shared.zip | `model-builder/build_shared.py` | 在线库下载 + SAF 导入;含 LICENSES/ |
 | 角色包(zip) | `model-builder/build_role.py` | 转化脚本产出,本地导入 |
-| HAL 模块(rvc_module.zip) | APK assets 内置 | Magisk/KernelSU 安装 |
+| 变声注入模块(voicechange_hook_replacer.zip) | APK assets 内置（源 `research/rvc/voicechange-hook/`） | Magisk/KernelSU 安装；替换小米变声库 + relay |
 | catalog.json | 手动维护 | 在线索引;`devices` 表按 SoC 过滤 |
 
 ## 5. 发布前功能回归(真机 K50U)
 
 - [ ] 冷启动 → 默认停在「变声」tab
-- [ ] 大开关:开启/关闭变声;HAL 模块未装时被拦截提示
-- [ ] 参数:改 key=12 重启变声后变调真实生效(回归:此 bug 曾因硬编码参数)
-- [ ] 改参数 → 桥接自动停止 + 提示;切角色 → 桥接自动停止 + 提示
-- [ ] 角色:导入(SAF)/ 切换 / 管理(重命名/删除)
-- [ ] 模型包:共享件状态 / 下载 / SAF 导入 / 在线角色库刷新
-- [ ] 设置:安装/更新 HAL 模块(红/黄/绿守卫 + 倒计时)/ SoC 选择
-- [ ] 调试页:版本号 5 连击进入;9 个测试按钮可用;日志滚动
-- [ ] 主题:跟随系统明暗切换
-- [ ] 后台/熄屏:桥接保持(防 MIUI 冻结依赖前台服务)
+- [ ] 首次启动弹出一次「开启后台无限制」引导；关闭/去设置后重启不再弹（偏好 `vc_bg_guide_shown`）；设置页「后台运行设置」可再次进入应用详情
+- [ ] 大开关：开启/关闭实时变声（注入替换线路前台服务）；旧 HAL 开关与文案已移除
+- [ ] 参数：改 key=12 重启变声后变调真实生效（回归：此 bug 曾因硬编码参数）
+- [ ] 改参数 → 服务自动停止 + 提示；切角色/切触发通路 → 自动停止 + 提示
+- [ ] 引擎致命失败（如无效角色）：服务自动停止、清除系统触发参数、回退原声，首页显示错误并发出异常通知
+- [ ] 角色：导入（SAF）/ 切换 / 管理（重命名/删除）
+- [ ] 模型包：共享件状态 / 下载 / SAF 导入 / 在线角色库刷新
+- [ ] 设置：安装/更新变声注入模块（红/黄/绿守卫 + 倒计时；APK 内置 `voicechange_hook_replacer.zip`）/ 后台运行设置 / SoC 选择 / 完全卸载恢复原版；关于页版本号动态一致
+- [ ] 完全卸载/恢复原版：设置页入口 → 确认弹窗 → 停止变声+复位触发参数 → 卸载 `com.rvc.sidebar` → 注入模块 `uninstall.sh` + `remove` 标记 → 删除 `/data/system/rvc_sidebar_cache.json` 并禁止回写 → 结果弹窗/立即重启；重启后验证原版系统库恢复、模块目录与缓存消失、侧栏模块不再被 LSPosed 加载；随后系统设置卸载 RVC Mobile 清私有数据
+- [ ] 卸载兜底：直接卸载 App 后按 README「卸载 / 恢复原版变声」手动移除注入模块/侧栏模块/缓存并重启（无需 adb）
+- [ ] 1px 保活已彻底移除：无 `TinyKeepAliveActivity` / `TinyOverlayWindow` / `SYSTEM_ALERT_WINDOW` / `WAKE_LOCK` 及 UI 开关；APK manifest 不再声明相关权限/组件
+- [ ] 调试页：仅版本号 5 连击进入（主界面不暴露测试入口）；测试按钮可用；日志滚动
+- [ ] 主题：跟随系统明暗切换
+- [ ] 后台/熄屏：前台服务 + 常驻通知；锁屏/切微信通话不中断（需手机解锁验证 + 省电策略「无限制」+ 允许自启动 + 不从最近任务划掉）
+- [ ] 旧 HAL 退役回归：确认无旧 HAL 开关/端口 24681/`rvc_module.zip` 依赖；安装包内不再包含旧模块资产
+- [ ] 正式打包（m2:5）前完成：LSP 侧边栏注入（m3:2）、K80P HyperOS 3.0.3+KSU 验证（m3:4）、版本号同步与签名升级安装
 
-## 6. 已知限制(发布说明中声明)
+## 6. 已知限制（发布说明中声明）
 
-- 已验证基线仅 K50U(MIUI13 / Android 12 / Magisk / 官方内核);其余设备为黄档或拦截
-- AIDL core 设备(无 audio.primary.*.so)不工作,一律拦截
-- HTP V69:fp16 卷积全灭(htp-fp16-conv-broken),模型用 fp32
-- 熄屏降频 ~4.5x,长任务建议亮屏
-- 变调 key 是半音单位;f0 提取器 fcpe/rmvpe/gf_ref 切换后需重启变声
+- 已验证基线仅 K50U（MIUI13 / Android 12 / Magisk + 小米变声库）；KernelSU、非 Android 12（含 K80P HyperOS）为黄档待验证
+- 旧 HAL 机架（`audio.primary.*.so` 虚拟 HAL / `rvc_module.zip`）已退役并归档，不再描述为可用方案
+- HTP V69：fp16 卷积全灭（htp-fp16-conv-broken），模型用 fp32
+- 熄屏降频 ~4.5x，长任务建议亮屏
+- 变调 key 是半音单位；f0 提取器 fcpe/rmvpe/gf_ref 切换后需重启变声
+- 预热门控/短录音静音为既有行为；SIGSTOP→SIGCONT 恢复期静音问题后置；MIUI 强行停止应用后不能自动重启
+- 系统设置直接卸载 App 不会触发清理：必须先走 App 内「完全卸载 / 恢复原版变声」，重启后再卸载 RVC Mobile；或按 README 手动清理
+- 彻底卸载清理需要 root 授权；侧栏模块自动卸载失败时需到系统设置手动卸载 `com.rvc.sidebar`
+- 本构建尚未在真机上执行卸载清理/重启回原版验证（手机不在场，待复测）
+- K80 KernelSU 交叉验证与 LSP 注入尚未完成，正式发布需等待（版本号暂保持 0.1.3a 开发态）

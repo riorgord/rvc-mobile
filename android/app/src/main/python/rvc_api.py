@@ -5,6 +5,7 @@ profile 开关 → /sdcard/rvc_exp (默认关)。
 """
 import ctypes
 import os
+import threading
 import time
 
 import numpy as np
@@ -1099,24 +1100,20 @@ def self_test(native_lib_dir, files_dir, uid, profile=False,
 
 
 # ---------------- RVCStream 真流式入口(Kotlin 实时 I/O 调用) ----------------
-# 全局单例: Kotlin 通过 stream_* 调用, 状态机常驻跨块(音频块逐步 push/输出)。
+# HAL 桥接与替换线路共用同一套 stream_* / _STREAM（路由在 ViewModel 互斥）；
+# 内部状态生命周期、预热与喂块语义都以 HalRvcBridge 的历史稳定实现为准。
 _STREAM = None
 # 实时调试统计(截幅诊断): 原始输入峰值/削波数 + 输出硬clip前峰值/超1.0数
 _DBG = {"in_peak": 0.0, "in_clip": 0, "out_peak": 0.0, "out_clip": 0}
+_STREAM_IO_LOCK = threading.RLock()
 
 
-def stream_create(native_lib_dir, files_dir, uid, profile=False,
-                  f0_up_key=0, rms_mix_rate=0.75, index_rate=0.75, protect=0.33,
-                  f0_win=64, future=30, role_dir=None, dsp_soc=None):
-    """创建/重建 RVCStream 全局单例(真流式状态机)。参数变化时重建。
-    role_dir: 角色包解压根目录;None = 全从 files_dir 读(旧行为)。
-    dsp_soc: 本机 SoC(如 sm8750),libgsv 据此选 V79 Stub。
-    角色切换:同名图槽(z_producer/dec_short_T61)先 remove,强制加载新 bin。"""
-    global _STREAM, _DBG
+def _new_stream(native_lib_dir, files_dir, uid, profile,
+                f0_up_key, rms_mix_rate, index_rate, protect,
+                f0_win, future, role_dir, dsp_soc):
+    """构造 RVCStream(调用方持锁)。角色切换时先 evict 同名角色图槽再加载。"""
     if dsp_soc:
         os.environ["GSV_DSP_SOC"] = dsp_soc
-    _DBG = {"in_peak": 0.0, "in_clip": 0, "out_peak": 0.0, "out_clip": 0}
-    # 角色变了:先释放旧角色占用且同名缓存的图,否则 gsv_init 同名不重载
     old_role = _STATE.get("loaded_role_dir")
     if old_role is not None and old_role != role_dir:
         gsv = _STATE.get("gsv")
@@ -1128,31 +1125,52 @@ def stream_create(native_lib_dir, files_dir, uid, profile=False,
                     pass
         _STATE["loaded_role_dir"] = None
     from rvc_stream import RVCStream
-    _STREAM = RVCStream(native_lib_dir, files_dir, uid, profile=profile,
-                        f0_up_key=f0_up_key, rms_mix_rate=rms_mix_rate,
-                        index_rate=index_rate, protect=protect,
-                        f0_win=f0_win, future=future, role_dir=role_dir)
+    st = RVCStream(native_lib_dir, files_dir, uid, profile=profile,
+                   f0_up_key=f0_up_key, rms_mix_rate=rms_mix_rate,
+                   index_rate=index_rate, protect=protect,
+                   f0_win=f0_win, future=future, role_dir=role_dir)
     _STATE["loaded_role_dir"] = role_dir
-    return True
+    return st
+
+
+def _push_stream(stream, dbg, audio_bytes):
+    arr = np.frombuffer(bytes(audio_bytes), np.float32)
+    if arr.size:
+        a = np.abs(arr)
+        dbg["in_peak"] = max(dbg["in_peak"], float(np.max(a)))
+        dbg["in_clip"] += int(np.sum(a >= 0.999))
+    out = stream.push(arr)
+    if out.size == 0:
+        return b""
+    o = np.abs(out)
+    dbg["out_peak"] = max(dbg["out_peak"], float(np.max(o)))
+    dbg["out_clip"] += int(np.sum(o > 1.0))
+    return np.clip(out, -1.0, 1.0).astype(np.float32).tobytes()
+
+
+def stream_create(native_lib_dir, files_dir, uid, profile=False,
+                  f0_up_key=0, rms_mix_rate=0.75, index_rate=0.75, protect=0.33,
+                  f0_win=64, future=30, role_dir=None, dsp_soc=None):
+    """创建/重建 RVCStream 全局单例(真流式状态机)。参数变化时重建。
+    role_dir: 角色包解压根目录;None = 全从 files_dir 读(旧行为)。
+    dsp_soc: 本机 SoC(如 sm8750),libgsv 据此选 V79 Stub。
+    角色切换:同名图槽(z_producer/dec_short_T61)先 remove,强制加载新 bin。"""
+    global _STREAM, _DBG
+    with _STREAM_IO_LOCK:
+        _DBG = {"in_peak": 0.0, "in_clip": 0, "out_peak": 0.0, "out_clip": 0}
+        _STREAM = _new_stream(native_lib_dir, files_dir, uid, profile,
+                              f0_up_key, rms_mix_rate, index_rate, protect,
+                              f0_win, future, role_dir, dsp_soc)
+        return True
 
 
 def stream_push(audio_bytes):
     """推入 16k fp32 音频块, 返回 40k fp32 输出段 bytes(可能为空)。"""
     global _STREAM, _DBG
-    if _STREAM is None:
-        raise RuntimeError("stream not created")
-    arr = np.frombuffer(bytes(audio_bytes), np.float32)
-    if arr.size:
-        a = np.abs(arr)
-        _DBG["in_peak"] = max(_DBG["in_peak"], float(np.max(a)))
-        _DBG["in_clip"] += int(np.sum(a >= 0.999))
-    out = _STREAM.push(arr)
-    if out.size == 0:
-        return b""
-    o = np.abs(out)
-    _DBG["out_peak"] = max(_DBG["out_peak"], float(np.max(o)))
-    _DBG["out_clip"] += int(np.sum(o > 1.0))
-    return np.clip(out, -1.0, 1.0).astype(np.float32).tobytes()
+    with _STREAM_IO_LOCK:
+        if _STREAM is None:
+            raise RuntimeError("stream not created")
+        return _push_stream(_STREAM, _DBG, audio_bytes)
 
 
 def stream_debug_snapshot():
@@ -1167,42 +1185,94 @@ def stream_debug_snapshot():
 def stream_measure_latency(blocks=4):
     """延迟自测: 合成音频推入, 返回稳态每块 T_proc(ms, -1=未创建)。"""
     global _STREAM
-    if _STREAM is None:
-        return -1.0
-    try:
-        return float(_STREAM.measure_latency(blocks=blocks)["block_ms"])
-    except Exception as _e:
-        import traceback
-        traceback.print_exc()
-        return -2.0
+    with _STREAM_IO_LOCK:
+        if _STREAM is None:
+            return -1.0
+        try:
+            return float(_STREAM.measure_latency(blocks=blocks)["block_ms"])
+        except Exception as _e:
+            import traceback
+            traceback.print_exc()
+            return -2.0
 
 
 def stream_reset():
     """重置状态机(释放旧实例, 下次 push 前需重建)。"""
     global _STREAM
-    _STREAM = None
-    return True
+    with _STREAM_IO_LOCK:
+        _STREAM = None
+        return True
 
 
 def stream_clear():
     """轻量清空当前 RVCStream 的内部流式状态(不释放/重载模型)。
     新一段录音开始前调用, 防止上一段音频尾残留在 acc/buf/f0/降噪器里。"""
     global _STREAM
-    if _STREAM is None:
+    with _STREAM_IO_LOCK:
+        if _STREAM is None:
+            return True
+        _STREAM.clear_state()
         return True
-    _STREAM.clear_state()
-    return True
 
 
 def stream_cleanup():
     """彻底释放 gsv graph(停止桥接时调用), 防止反复开关桥接超过 8 graph 上限。"""
     global _STREAM
-    _STREAM = None
-    _STATE["loaded_role_dir"] = None
+    with _STREAM_IO_LOCK:
+        _STREAM = None
+        _STATE["loaded_role_dir"] = None
+        gsv = _STATE.get("gsv")
+        if gsv is not None:
+            try:
+                gsv.cleanup()
+            except Exception:
+                pass
+        return True
+
+
+def audition_process(native_lib_dir, files_dir, uid, audio_48k_bytes, profile=False,
+                     f0_up_key=0, rms_mix_rate=0.75, index_rate=0.5, protect=0.4,
+                     role_dir=None, dsp_soc=None, f0_method="rmvpe", brightness=0):
+    """侧栏长按试听:48k fp32 录音 -> 40k fp32 变声输出(独立 RVCStream 实例)。
+    仅在接管引擎未运行时调用;使用 role_dir 指定试听角色。"""
+    import numpy as np
+    from rvc_stream import RVCStream
+    if dsp_soc:
+        os.environ["GSV_DSP_SOC"] = dsp_soc
     gsv = _STATE.get("gsv")
-    if gsv is not None:
-        try:
-            gsv.cleanup()
-        except Exception:
-            pass
-    return True
+    old_role = _STATE.get("loaded_role_dir")
+    if old_role is not None and old_role != role_dir and gsv is not None:
+        for name in ("z_producer", "dec_short_T61"):
+            try:
+                gsv.remove(name)
+            except Exception:
+                pass
+        _STATE["loaded_role_dir"] = None
+    st = RVCStream(native_lib_dir, files_dir, uid, profile=profile,
+                   f0_up_key=f0_up_key, rms_mix_rate=rms_mix_rate,
+                   index_rate=index_rate, protect=protect,
+                   f0_win=64, future=12, denoise=True, role_dir=role_dir)
+    _STATE["loaded_role_dir"] = role_dir
+    st.clear_state()
+    x = np.frombuffer(bytes(audio_48k_bytes), np.float32)
+    block = 17760  # 370ms @48k,与实时引擎一致
+    outs = []
+    for i in range(0, len(x), block):
+        chunk = x[i:i + block]
+        if len(chunk) < block:
+            chunk = np.pad(chunk, (0, block - len(chunk)))
+        o = st.push(chunk)
+        if o.size:
+            outs.append(o)
+    for _ in range(4):
+        o = st.push(np.zeros(block, np.float32))
+        if o.size:
+            outs.append(o)
+    out = np.concatenate(outs) if outs else np.zeros(0, np.float32)
+    target = int(round(len(x) * 40000.0 / 48000.0))
+    if target > 0 and out.size > target:
+        out = out[:target]
+    if out.size:
+        out = np.clip(out, -1.0, 1.0).astype(np.float32)
+    return out.tobytes()
+

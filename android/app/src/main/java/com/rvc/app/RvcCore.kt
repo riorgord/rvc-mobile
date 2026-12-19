@@ -104,6 +104,17 @@ class RvcCore(applicationContext: Context) {
             uid(), inBytes, profile, key, rms, idx, prot, f0m).toJava(ByteArray::class.java)
     }
 
+    /** 侧栏长按试听:48k fp32 录音 → 40k fp32 变声输出(指定角色,接管未运行时)。 */
+    fun pyAuditionProcess(
+        roleDir: String, in48k: ByteArray,
+        key: Int, rms: Float, idx: Float, prot: Float, f0m: String, brightness: Int,
+    ): ByteArray {
+        ensurePy()
+        return py().callAttr("audition_process", nativeLibDir(), filesDir.absolutePath,
+            uid(), in48k, false, key, rms, idx, prot, roleDir,
+            RoleManager.effectiveSoc(), f0m, brightness).toJava(ByteArray::class.java)
+    }
+
     /** 创建流式会话(测延迟/实时链路)。 */
     fun pyStreamCreate(
         profile: Boolean, key: Int, rms: Float, idx: Float, prot: Float,
@@ -151,28 +162,6 @@ class RvcCore(applicationContext: Context) {
         return rc == 0 && out.contains("uid=0")
     }
 
-    /* 音频 HAL 方案探测:
-     * AIDL   = 第3代,不加载 audio.primary.*.so,老 wrapper 无效(K80 这种)
-     * HIDL   = 第2代,仍会加载 audio.primary.*.so,wrapper 有效
-     * LEGACY = 第1代,直接加载 audio.primary.*.so,wrapper 有效
-     * UNKNOWN = 探测不到,保守按不支持处理
-     */
-    fun detectHalScheme(): String {
-        val script = """
-            if service list 2>/dev/null | grep -q "android.hardware.audio.core.IModule"; then echo AIDL; exit 0; fi
-            if ls /vendor/lib64/android.hardware.audio.core-*-ndk.so /vendor/lib/android.hardware.audio.core-*-ndk.so 2>/dev/null | head -1 | grep -q .; then echo AIDL; exit 0; fi
-            if ls /vendor/bin/hw/audiohalservice* /vendor/bin/hw/android.hardware.audio.service 2>/dev/null | head -1 | grep -q .; then echo AIDL; exit 0; fi
-            if service list 2>/dev/null | grep -q "android.hardware.audio@"; then echo HIDL; exit 0; fi
-            if grep -l "audio.primary" /proc/[0-9]*/maps 2>/dev/null | head -1 | grep -q .; then echo LEGACY; exit 0; fi
-            if ls /vendor/lib64/hw/audio.primary.*.so /vendor/lib/hw/audio.primary.*.so 2>/dev/null | grep -v 'audio.primary.default.so' | head -1 | grep -q .; then echo LEGACY; exit 0; fi
-            echo UNKNOWN
-        """.trimIndent()
-        val (rc, out) = runSu(script)
-        if (rc != 0) return "UNKNOWN"
-        val line = out.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: "UNKNOWN"
-        return if (line in setOf("AIDL", "HIDL", "LEGACY", "UNKNOWN")) line else "UNKNOWN"
-    }
-
     /** 读取 CPU/DSP/GPU/电池温度(测延迟时判断热降频)。温度默认毫摄氏度,统一 /1000。 */
     fun readThermalSummary(): String {
         val cmd = "for z in /sys/class/thermal/thermal_zone*; do " +
@@ -205,37 +194,26 @@ class RvcCore(applicationContext: Context) {
         return sb.toString().trim().ifBlank { "温度读取失败" }
     }
 
-    /** 已装 HAL 模块版本(Magisk 模块 module.prop)。 */
+    /** 已装注入模块版本(Magisk/KernelSU 模块 module.prop)。 */
     fun moduleInstalledVersion(): String? {
-        val (rc, out) = runSu("grep '^version=' /data/adb/modules/rvc_virtual_mic_hal/module.prop 2>/dev/null")
+        val (rc, out) = runSu(
+            "grep '^version=' /data/adb/modules/voicechange_hook_replacer/module.prop 2>/dev/null"
+        )
         if (rc != 0) return null
         return out.trim().removePrefix("version=").ifBlank { null }
     }
 
-    /** 解出 APK 内置的 rvc_module.zip 到外部目录。 */
+    /** 解出 APK 内置的变声注入模块包到外部目录。 */
     fun copyBundledModuleZip(): File? {
         return try {
             val dir = ctx.getExternalFilesDir(null) ?: ctx.filesDir
-            val f = File(dir, "rvc_module.zip")
-            ctx.assets.open("rvc_module.zip").use { input ->
+            val f = File(dir, "voicechange_hook_replacer.zip")
+            ctx.assets.open("voicechange_hook_replacer.zip").use { input ->
                 f.outputStream().use { output -> input.copyTo(output) }
             }
             f
         } catch (t: Throwable) {
             null
-        }
-    }
-
-    /* 轻量检测 HAL 模块是否生效:ro.hardware.audio.primary 应为 rvc。
-     * 无需 root,读系统属性即可。 */
-    fun isHalModuleActive(): Boolean {
-        return try {
-            val p = ProcessBuilder("getprop", "ro.hardware.audio.primary").start()
-            val s = p.inputStream.bufferedReader().readText().trim().lowercase()
-            p.waitFor()
-            s.contains("rvc")
-        } catch (t: Throwable) {
-            false
         }
     }
 

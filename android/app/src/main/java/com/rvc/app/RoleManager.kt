@@ -113,12 +113,19 @@ object RoleManager {
 
     fun currentRoleDir(filesDir: File, prefs: SharedPreferences): String? {
         val id = currentRoleId(prefs) ?: return null
+        return roleDirFor(filesDir, id)
+    }
+
+    /** 指定角色目录是否存在;不存在返回 null。 */
+    fun roleDirFor(filesDir: File, id: String?): String? {
+        if (id.isNullOrBlank() || id == "original") return null
+        if (id.contains('/') || id.contains("..")) return null
         val dir = File(rolesDir(filesDir), id)
         return if (File(dir, "manifest.json").isFile) dir.absolutePath else null
     }
 
     fun setCurrentRole(prefs: SharedPreferences, id: String?) {
-        prefs.edit().putString(PREF_ROLE, id).apply()
+        prefs.edit().putString(PREF_ROLE, id).commit()
     }
 
     /** 删除角色(整个角色目录)。若删除的是当前角色,清除选中。 */

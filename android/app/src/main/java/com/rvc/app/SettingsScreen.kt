@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import top.yukonga.miuix.kmp.basic.Card
@@ -28,10 +29,10 @@ import top.yukonga.miuix.kmp.preference.ArrowPreference
 
 /**
  * 设置 tab:
- * - HAL 桥接开关(实时变声开关)
- * - 安装/更新 HAL 模块(红/黄守卫弹窗)
+ * - 安装/更新变声注入模块(红/黄守卫弹窗)
+ * - 后台运行设置(省电策略引导)
  * - 本机 SoC
- * - 关于(版本号,连击 5 次进调试页)
+ * - 关于(版本号,连击 5 次进隐藏调试页)
  */
 @Composable
 fun SettingsScreen(
@@ -39,10 +40,15 @@ fun SettingsScreen(
     vm: RvcViewModel = viewModel(),
     onOpenDebug: () -> Unit,
 ) {
+    val context = LocalContext.current
     val guard by vm.guard.collectAsState()
     val installLog by vm.installLog.collectAsState()
     val installPendingReboot by vm.installPendingReboot.collectAsState()
+    val uninstallLog by vm.uninstallLog.collectAsState()
+    val uninstallFinished by vm.uninstallFinished.collectAsState()
+    val uninstallNeedReboot by vm.uninstallNeedReboot.collectAsState()
     val soc by vm.soc.collectAsState()
+    val appVersion = remember { vm.core.appVersionName() }
 
     // 版本号连击计数(5 次进调试页)
     var versionTaps by remember { mutableIntStateOf(0) }
@@ -52,9 +58,11 @@ fun SettingsScreen(
     var showYellowDialog by remember { mutableStateOf(false) }
     var showRebootDialog by remember { mutableStateOf(false) }
     var showSocDialog by remember { mutableStateOf(false) }
+    var showUninstallConfirm by remember { mutableStateOf(false) }
+    var showUninstallResult by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        vm.refreshHalState()
+        vm.refreshState()
     }
 
     // 注意:不嵌套 Scaffold!外层 RvcApp 的 Scaffold 已提供 contentPadding
@@ -64,12 +72,11 @@ fun SettingsScreen(
             .fillMaxSize()
             .padding(contentPadding),
     ) {
-        // P2.7:HAL 开关已移到首页「变声」大开关,设置页只留模块安装/设备/关于
-        item(key = "hal-module") {
+        item(key = "vc-module") {
             ArrowPreference(
-                title = "安装 / 更新 HAL 模块",
-                summary = "Magisk/KernelSU 模块,需 root;重启后生效",
-                onClick = { vm.installHalModule() },
+                title = "安装 / 更新变声注入模块",
+                summary = "替换小米音频变声库（Magisk/KernelSU，需 root）；重启后生效",
+                onClick = { vm.installVoiceChangeModule() },
             )
         }
 
@@ -88,7 +95,15 @@ fun SettingsScreen(
             }
         }
 
-            item(key = "device-title") { SmallTitle(text = "设备") }
+        item(key = "bg-restrict") {
+            ArrowPreference(
+                title = "后台运行设置",
+                summary = "省电策略设为「无限制」，避免锁屏或切后台后被冻结",
+                onClick = { openAppDetailsSettings(context) },
+            )
+        }
+
+        item(key = "device-title") { SmallTitle(text = "设备") }
 
             item(key = "soc") {
                 ArrowPreference(
@@ -103,7 +118,7 @@ fun SettingsScreen(
             item(key = "about") {
                 ArrowPreference(
                     title = "RVC Mobile",
-                    summary = "版本 0.1.1a",
+                    summary = "版本 $appVersion",
                     onClick = {
                         versionTaps++
                         if (versionTaps >= 5) {
@@ -112,6 +127,31 @@ fun SettingsScreen(
                         }
                     },
                 )
+            }
+
+            item(key = "uninstall-title") { SmallTitle(text = "恢复原版 / 卸载") }
+
+            item(key = "uninstall") {
+                ArrowPreference(
+                    title = "完全卸载 / 恢复原版变声",
+                    summary = "移除侧栏模块、变声注入模块与缓存；重启后即可卸载 RVC Mobile",
+                    onClick = { showUninstallConfirm = true },
+                )
+            }
+
+            if (uninstallLog != null) {
+                item(key = "uninstall-log") {
+                    Card(
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp)
+                            .padding(bottom = 8.dp),
+                    ) {
+                        Text(
+                            text = uninstallLog ?: "",
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    }
+                }
             }
         }
 
@@ -129,26 +169,35 @@ fun SettingsScreen(
         if (installPendingReboot) showRebootDialog = true
     }
 
+    // 卸载清理完成 → 结果/重启弹窗
+    LaunchedEffect(uninstallFinished) {
+        if (uninstallFinished) showUninstallResult = true
+    }
+
     // 弹窗显示时,返回键只关弹窗(不退出 Activity)。
     // 注:miuix 0.9.3 OverlayDialog 的返回键处理依赖导航宿主喂 back 事件,
     // 本项目手写导航无宿主,故用 activity-compose 的 BackHandler 兜底。
     BackHandler(
-        enabled = showRedDialog || showYellowDialog || showRebootDialog || showSocDialog
+        enabled = showRedDialog || showYellowDialog || showRebootDialog || showSocDialog ||
+            showUninstallConfirm || showUninstallResult
     ) {
         showRedDialog = false
         showYellowDialog = false
         showRebootDialog = false
         showSocDialog = false
+        showUninstallConfirm = false
+        showUninstallResult = false
         vm.consumeInstallState()
+        vm.consumeUninstallState()
     }
 
     if (showRedDialog) {
         val reasons = guard?.redReasons?.joinToString("\n• ", "• ") ?: ""
         OverlayDialog(
             show = showRedDialog,
-            title = "⚠ 设备不满足机架运行条件",
-            summary = "本机架目前仅验证于:\n" +
-                "K50U + Legacy/HIDL 音频 + 官方内核 + Android 12(MIUI13)+ Magisk\n\n" +
+            title = "⚠ 无法安装变声注入模块",
+            summary = "本注入模块目前仅验证于:\n" +
+                "K50U（MIUI13 / Android 12）+ Magisk + 小米变声库\n\n" +
                 "检测到以下不兼容项:\n$reasons\n\n" +
                 "为避免无声/变声失败或系统异常,已禁止安装。",
             onDismissRequest = {
@@ -206,7 +255,7 @@ fun SettingsScreen(
                 enabled = confirmed && remaining <= 0,
                 onClick = {
                     showYellowDialog = false
-                    vm.confirmInstallHalModule()
+                    vm.confirmInstallVoiceChangeModule()
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -245,8 +294,8 @@ fun SettingsScreen(
     if (showRebootDialog) {
         OverlayDialog(
             show = showRebootDialog,
-            title = "HAL 模块已更新",
-            summary = "重启后新的 HAL 模块才会生效。现在重启吗?",
+            title = "变声注入模块已更新",
+            summary = "重启后新的变声注入模块才会生效。现在重启吗?",
             onDismissRequest = {
                 showRebootDialog = false
                 vm.consumeInstallState()
@@ -266,6 +315,69 @@ fun SettingsScreen(
                 onClick = {
                     showRebootDialog = false
                     vm.consumeInstallState()
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+
+    if (showUninstallConfirm) {
+        OverlayDialog(
+            show = showUninstallConfirm,
+            title = "完全卸载并恢复原版变声？",
+            summary = "将停止当前变声，并清理：\n" +
+                "• 侧栏 LSPosed 模块（com.rvc.sidebar）\n" +
+                "• Magisk/KernelSU 注入模块 voicechange_hook_replacer（重启后移除）\n" +
+                "• 侧栏缓存 /data/system/rvc_sidebar_cache.json 与系统触发参数\n\n" +
+                "完成后需要重启手机恢复原版系统变声库；重启后可在系统设置正常卸载 RVC Mobile。\n\n" +
+                "此操作不可撤销。",
+            onDismissRequest = { showUninstallConfirm = false },
+        ) {
+            TextButton(
+                text = "确认清理",
+                onClick = {
+                    showUninstallConfirm = false
+                    vm.completeUninstall()
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            TextButton(
+                text = "取消",
+                onClick = { showUninstallConfirm = false },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+
+    if (showUninstallResult) {
+        OverlayDialog(
+            show = showUninstallResult,
+            title = "清理结果",
+            summary = (uninstallLog ?: "清理已完成") +
+                if (uninstallNeedReboot) "\n\n现在重启手机恢复原版系统变声吗？" else "",
+            onDismissRequest = {
+                showUninstallResult = false
+                vm.consumeUninstallState()
+            },
+        ) {
+            if (uninstallNeedReboot) {
+                TextButton(
+                    text = "立即重启",
+                    onClick = {
+                        showUninstallResult = false
+                        vm.consumeUninstallState()
+                        vm.rebootNow()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+            TextButton(
+                text = if (uninstallNeedReboot) "稍后" else "完成",
+                onClick = {
+                    showUninstallResult = false
+                    vm.consumeUninstallState()
                 },
                 modifier = Modifier.fillMaxWidth(),
             )

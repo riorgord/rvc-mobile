@@ -1,5 +1,6 @@
 package com.rvc.app
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
@@ -35,8 +37,9 @@ import top.yukonga.miuix.kmp.overlay.OverlayDialog
 /**
  * P2.7:变声首页(默认 tab)。
  *
- * - 大开关:开启/关闭变声(HAL 桥接)——日常唯一入口
- * - 当前角色 + 快速切换卡片(点击切换;桥接运行中切角色自动停止并提示)
+ * - 大开关:开启/关闭实时变声（注入替换线路前台服务）——日常唯一入口
+ * - 首次启动弹一次后台无限制引导（之后可在设置页「后台运行设置」再次进入）
+ * - 当前角色 + 快速切换卡片(点击切换;运行中切角色自动停止并提示)
  * - 参数面板(key/rms/idx/prot/F0/亮度)直接从首页调,下次开启变声时生效
  */
 @Composable
@@ -44,10 +47,15 @@ fun HomeScreen(
     contentPadding: PaddingValues,
     vm: RvcViewModel = viewModel(),
 ) {
-    val halActive by vm.halActive.collectAsState()
+    val vcServiceActive by vm.vcServiceActive.collectAsState()
+    val vcServiceConnected by vm.vcServiceConnected.collectAsState()
+    val vcServiceError by vm.vcServiceError.collectAsState()
+    val vcRoute by vm.vcRoute.collectAsState()
+    val vcRouteLegacy = vcRoute == VoiceChangeHook.ROUTE_LEGACY
     val roles by vm.roles.collectAsState()
     val currentRoleId by vm.currentRoleId.collectAsState()
     val notice by vm.notice.collectAsState()
+    val showBackgroundGuide by vm.showBackgroundGuide.collectAsState()
 
     val profile by vm.debugProfile.collectAsState()
     val key by vm.debugKey.collectAsState()
@@ -59,6 +67,8 @@ fun HomeScreen(
 
     var showF0Dialog by remember { mutableStateOf(false) }
     var manageRole by remember { mutableStateOf<RoleInfo?>(null) }
+
+    val context = LocalContext.current
 
     // 一次性提示:显示 3 秒后自动清除
     LaunchedEffect(notice) {
@@ -74,13 +84,13 @@ fun HomeScreen(
             .fillMaxSize()
             .padding(contentPadding),
     ) {
-        // ---- 大开关 ----
+        // ---- 大开关：实时变声（注入替换线路前台服务）----
         item(key = "master-switch") {
             Card(
                 modifier = Modifier
                     .padding(horizontal = 12.dp)
                     .padding(bottom = 8.dp),
-                onClick = { vm.setHalActive(!halActive) },
+                onClick = { vm.setVcServiceActive(!vcServiceActive) },
             ) {
                 Row(
                     modifier = Modifier
@@ -90,17 +100,68 @@ fun HomeScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (halActive) "实时变声 · 运行中" else "实时变声 · 已关闭",
+                            text = if (vcServiceActive) "实时变声 · 运行中" else "实时变声 · 已关闭",
                         )
                         Text(
-                            text = if (halActive) "系统音频正在走 RVC 变声链路"
-                            else "开启后系统音频走 RVC 变声链路",
+                            text = when {
+                                vcServiceError != null -> "⚠ $vcServiceError"
+                                vcServiceActive && vcServiceConnected ->
+                                    "前台服务运行中 · relay 已连接（${VoiceChangeHook.routeLabel(vcRoute)}）"
+                                vcServiceActive -> "前台服务运行中 · 等待 relay 连接"
+                                else -> "开启后启动注入变声线路（前台服务 + 常驻通知）"
+                            },
                             modifier = Modifier.padding(top = 4.dp),
                         )
                     }
                     Switch(
-                        checked = halActive,
-                        onCheckedChange = { vm.setHalActive(it) },
+                        checked = vcServiceActive,
+                        onCheckedChange = { vm.setVcServiceActive(it) },
+                    )
+                }
+            }
+        }
+
+        // ---- 触发通路选择（m2:3：YouMe / 旧 C++ ABI，同一 RVC 引擎）----
+        item(key = "vc-route") {
+            Card(
+                modifier = Modifier
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 8.dp),
+                onClick = {
+                    vm.setVcRoute(
+                        if (vcRouteLegacy) VoiceChangeHook.ROUTE_YOUME
+                        else VoiceChangeHook.ROUTE_LEGACY,
+                    )
+                },
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (vcRouteLegacy) "旧 C++ ABI 触发 · 已开启"
+                            else "旧 C++ ABI 触发 · 已关闭（YouMe）",
+                        )
+                        Text(
+                            text = if (vcRouteLegacy) {
+                                "switch=on;mode=men;uid;pkg → ComprehensiveVocoderStereo（16k/640B）"
+                            } else {
+                                "当前走 YouMe magicVoiceInfo；打开开关切旧 ABI（运行中切换会先停变声）"
+                            },
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                    Switch(
+                        checked = vcRouteLegacy,
+                        onCheckedChange = {
+                            vm.setVcRoute(
+                                if (it) VoiceChangeHook.ROUTE_LEGACY
+                                else VoiceChangeHook.ROUTE_YOUME,
+                            )
+                        },
                     )
                 }
             }
@@ -250,6 +311,32 @@ fun HomeScreen(
             role = role,
             onDismiss = { manageRole = null },
         )
+    }
+
+    // m3:0 首次启动引导：把省电策略设为「无限制」（只弹一次）
+    BackHandler(enabled = showBackgroundGuide) { vm.dismissBackgroundGuide() }
+    if (showBackgroundGuide) {
+        OverlayDialog(
+            show = showBackgroundGuide,
+            title = "开启后台无限制",
+            summary = "为避免锁屏或切到微信等应用后变声被系统冻结或中断，请在系统设置中把 RVC Mobile 的省电策略设为「无限制」：\n\n应用信息 → 省电策略 → 无限制\n\n部分系统还需允许自启动；使用期间请不要从最近任务里划掉 RVC Mobile。设置后请回到 App 重新开启变声。",
+            onDismissRequest = { vm.dismissBackgroundGuide() },
+        ) {
+            TextButton(
+                text = "去设置",
+                onClick = {
+                    vm.dismissBackgroundGuide()
+                    openAppDetailsSettings(context)
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            TextButton(
+                text = "知道了",
+                onClick = { vm.dismissBackgroundGuide() },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 }
 
