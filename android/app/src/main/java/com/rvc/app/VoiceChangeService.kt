@@ -180,11 +180,12 @@ class VoiceChangeService : Service() {
                 activeRoleId = resolvedRole
                 if (intent.hasExtra(EXTRA_F0) || intent.hasExtra(EXTRA_BRIGHTNESS)) {
                     val cur = RvcParamsStore.load(prefs)
-                    RvcParamsStore.save(prefs, cur.copy(
+                    val savedParams = RvcParamsStore.save(prefs, cur.copy(
                         key = pKey, rms = pRms, idx = pIdx, prot = pProt,
                         f0 = intent.getStringExtra(EXTRA_F0) ?: cur.f0,
                         brightness = intent.getIntExtra(EXTRA_BRIGHTNESS, cur.brightness),
                     ))
+                    RvcParamsBus.notifyChanged(savedParams)
                 }
                 val eng = VoiceChangeRvcEngine(this, pKey, pRms, pIdx, pProt)
                 // m3:0 致命失败回调：处理线程 → 主线程；handle 内按 engineRef 身份忽略过期回调。

@@ -69,6 +69,7 @@ class VoiceChangeRvcEngine(
     private val fatalErrorNotified = AtomicBoolean(false)
 
     private val appCtx = context.applicationContext
+    private val earMonitor = EarMonitorSink(appCtx)
     private val lock = Object()
 
     @Volatile private var running = false
@@ -176,30 +177,38 @@ class VoiceChangeRvcEngine(
     }
 
     fun stop() {
+        var wasRunning = false
         synchronized(lock) {
-            if (!running) {
-                return
+            if (running) {
+                wasRunning = true
+                running = false
+                active = false
+                inQueue.clear()
+                inQueueBytes = 0
+                lock.notifyAll()
             }
-            running = false
-            active = false
-            inQueue.clear()
-            inQueueBytes = 0
-            lock.notifyAll()
         }
-        val t = thread
-        thread = null
-        if (t != null && t !== Thread.currentThread()) {
-            try {
-                t.join(300)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
+        if (wasRunning) {
+            val t = thread
+            thread = null
+            if (t != null && t !== Thread.currentThread()) {
+                try {
+                    t.join(300)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
             }
         }
         // 不在停止线程里等 Python 锁/做 stream_cleanup：旧处理线程可能正卡在一次
         // infer 里；它退出后下一次 stream_create 会覆盖共享 _STREAM（_STREAM_IO_LOCK
         // 串行化；旧线程在 running=false 后不再处理新块）。共享 gsv 图也不 cleanup，
         // 停止时只置位，不等待共享 Python 状态清理。
-        Log.i(TAG, "stopped stats=${snapshot()}")
+        try {
+            earMonitor.shutdown()
+        } catch (t: Throwable) {
+            Log.w(TAG, "ear monitor shutdown failed: ${t.javaClass.simpleName}: ${t.message}")
+        }
+        if (wasRunning) Log.i(TAG, "stopped stats=${snapshot()}")
     }
 
     fun snapshot(): String {
@@ -545,13 +554,14 @@ class VoiceChangeRvcEngine(
             val pcm = outBytesToPcm(out40Bytes, procOutFs, procOutCh)
             if (pcm.isEmpty()) continue
             val samplesPerCh = pcm.size / (2 * procOutCh)
+            var sentReal = false
             synchronized(lock) {
                 if (!running || !active || c.generation != activeGen) {
                     droppedStale++
                     return
                 }
-                sendPcmLocked(c.generation, procOutFs, procOutCh, pcm, samplesPerCh)
-                sentSamples += samplesPerCh
+                sentReal = sendPcmLocked(c.generation, procOutFs, procOutCh, pcm, samplesPerCh)
+                if (sentReal) sentSamples += samplesPerCh
                 if (firstRealLoggedGen != c.generation) {
                     firstRealLoggedGen = c.generation
                     Log.i(TAG, "first real output gen=${c.generation} fs=${procOutFs} ch=${procOutCh} " +
@@ -559,6 +569,15 @@ class VoiceChangeRvcEngine(
                             "sent_s=$sentSamples input_s=$inputSamples")
                 }
                 maybeLogStatsLocked()
+            }
+            // 实时耳返：把 Python 原始 40k float mono 输出复制到耳机；
+            // 必须在引擎 lock 外调用（submit 内部可能创建 AudioTrack/停止旧 sink）。
+            if (sentReal) {
+                try {
+                    earMonitor.submit(out40Bytes)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "ear monitor submit failed: ${t.javaClass.simpleName}: ${t.message}")
+                }
             }
         }
     }

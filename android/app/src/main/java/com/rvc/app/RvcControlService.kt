@@ -115,6 +115,7 @@ class RvcControlService : Service() {
                     f0 = f0 ?: "fcpe", brightness = brightness,
                 ),
             )
+            RvcParamsBus.notifyChanged(saved)
             return try {
                 // 由 App 进程自行拉起前台变声服务：侧栏(uid 1000)在 Android 12 后台直接
                 // startForegroundService 会被 Background start not allowed 拦截。
@@ -150,6 +151,7 @@ class RvcControlService : Service() {
                     f0 = f0 ?: "fcpe", brightness = brightness,
                 ),
             )
+            RvcParamsBus.notifyChanged(saved)
             RvcSidebarCache.writeAsync(this@RvcControlService)
             return JSONObject().put("ok", true).put("params", saved.toJson()).toString()
         }

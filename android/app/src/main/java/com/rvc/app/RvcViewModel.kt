@@ -690,6 +690,26 @@ class RvcViewModel(application: Application) : AndroidViewModel(application) {
     private val _debugBrightness = MutableStateFlow(initialParams.brightness)
     val debugBrightness: StateFlow<Int> = _debugBrightness.asStateFlow()
 
+    // 侧栏经 AIDL 修改参数时，同步刷新正在运行的 App UI 状态（仅改显示状态，
+    // 不触发 persistParams/onParamsChanged，避免回调成环或额外停掉变声服务）。
+    private val externalParamsListener = RvcParamsBus.Listener { p ->
+        _debugKey.value = p.key.coerceIn(-12, 12).toString()
+        _debugRms.value = p.rms.coerceIn(0f, 1f).toString()
+        _debugIdx.value = p.idx.coerceIn(0f, 1f).toString()
+        _debugProt.value = p.prot.coerceIn(0f, 0.5f).toString()
+        _debugF0.value = if (p.f0 in setOf("fcpe", "rmvpe", "gf_ref")) p.f0 else "fcpe"
+        _debugBrightness.value = p.brightness.coerceIn(0, 100)
+    }
+
+    init {
+        RvcParamsBus.addListener(externalParamsListener)
+    }
+
+    override fun onCleared() {
+        RvcParamsBus.removeListener(externalParamsListener)
+        super.onCleared()
+    }
+
     // 实测延迟(prefs 持久化,杀后台不丢)
     private val _latencyMs = MutableStateFlow<String?>(null)
     val latencyMs: StateFlow<String?> = _latencyMs.asStateFlow()

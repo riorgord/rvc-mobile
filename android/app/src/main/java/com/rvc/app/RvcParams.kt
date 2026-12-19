@@ -2,6 +2,7 @@ package com.rvc.app
 
 import android.content.SharedPreferences
 import org.json.JSONObject
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** 侧栏设置页六个参数(持久化在 rvc_prefs,与调试页参数同步)。 */
 data class RvcParams(
@@ -58,5 +59,35 @@ object RvcParamsStore {
             .putInt(P_BRIGHT, v.brightness)
             .commit()
         return v
+    }
+}
+
+/**
+ * App 进程内参数变更通知：侧栏经 AIDL 改参数后，让正在运行的 RvcViewModel
+ * 立即更新 Compose 的六参数 StateFlow（不必等 App 重启）。
+ */
+object RvcParamsBus {
+    fun interface Listener {
+        fun onParamsChanged(p: RvcParams)
+    }
+
+    private val listeners = CopyOnWriteArrayList<Listener>()
+
+    fun addListener(l: Listener) {
+        if (!listeners.contains(l)) listeners.add(l)
+    }
+
+    fun removeListener(l: Listener) {
+        listeners.remove(l)
+    }
+
+    fun notifyChanged(p: RvcParams) {
+        val v = p.sanitized()
+        for (l in listeners) {
+            try {
+                l.onParamsChanged(v)
+            } catch (_: Throwable) {
+            }
+        }
     }
 }

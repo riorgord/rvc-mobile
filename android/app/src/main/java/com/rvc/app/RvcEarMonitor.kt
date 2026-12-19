@@ -50,8 +50,12 @@ object RvcEarMonitor {
     fun findHeadphone(ctx: Context): AudioDeviceInfo? {
         return try {
             val am = ctx.applicationContext.getSystemService(AudioManager::class.java) ?: return null
-            am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-                ?.firstOrNull { isHeadphoneDevice(it) }
+            val candidates = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                ?.filter { isHeadphoneDevice(it) }.orEmpty()
+            // 蓝牙耳机常同时暴露 A2DP 与 SCO；优先非 SCO 的可用耳机，
+            // 避免选中仅通话态可用的 SCO 导致媒体耳返无声/路由失败。
+            candidates.firstOrNull { it.type != AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+                ?: candidates.firstOrNull()
         } catch (t: Throwable) {
             Log.w(TAG, "findHeadphone failed: ${t.javaClass.simpleName}: ${t.message}")
             null
