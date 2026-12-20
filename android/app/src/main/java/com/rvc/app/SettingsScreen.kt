@@ -29,6 +29,17 @@ import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
+/** 内部 SoC 代号仅用于匹配；界面显示改用商品名，未知代号原样显示。 */
+private fun socDisplayName(soc: String): String = when (soc.lowercase()) {
+    "sm8450" -> "骁龙 8 Gen 1"
+    "sm8475" -> "骁龙 8+ Gen 1"
+    "sm8550" -> "骁龙 8 Gen 2"
+    "sm8650" -> "骁龙 8 Gen 3"
+    "sm8750" -> "骁龙 8 Elite"
+    "sm8850" -> "骁龙 8 Elite Gen 5"
+    else -> soc
+}
+
 /**
  * 设置 tab:
  * - 安装/更新变声注入模块(红/黄守卫弹窗)
@@ -180,7 +191,7 @@ fun SettingsScreen(
             item(key = "soc") {
                 ArrowPreference(
                     title = "本机 SoC",
-                    summary = soc ?: "未知(需手动选择)",
+                    summary = soc?.let(::socDisplayName) ?: "未知(需手动选择)",
                     onClick = { showSocDialog = true },
                 )
             }
@@ -352,7 +363,7 @@ fun SettingsScreen(
             )
             socOptions.forEach { s ->
                 TextButton(
-                    text = s + if (s == soc) "(当前)" else "",
+                    text = socDisplayName(s) + if (s == soc) "(当前)" else "",
                     onClick = {
                         vm.setSocOverride(s)
                         showSocDialog = false
