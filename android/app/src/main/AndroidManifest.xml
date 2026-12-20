@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- QNN unsigned PD 激活必需:允许执行 app 私有目录原生二进制 -->
     <uses-permission android:name="android.permission.EXECUTE_PRIVATE_BINARY" />
@@ -18,8 +19,20 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- m1 替换原版变声:用 AudioManager.setParameters 触发系统变声(YouMe/旧 ABI) -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- 多选目标 App 前台自动切换:UsageStats 事件读取前台包名(root 自动 appops 授权) -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
     <!-- 常驻通知(MIUI 防杀) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Android 11+ 包可见性:设置页「变声目标 App」选择器需要列出有桌面入口的应用 -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
 
     <application
         android:label="RVC Mobile"

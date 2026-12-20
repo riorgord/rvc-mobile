@@ -1,4 +1,4 @@
-# ========== RVC 模型转换配置（v1 占位，所有可改项都在这） ==========
+# ========== RVC 模型转换配置模板（按需修改；个人路径/模型配置不要提交） ==========
 
 
 
@@ -6,11 +6,11 @@
 output_dir: "./out"     # 角色包输出目录（散文件，调试用）
 pack_as_zip: true       # true = 额外打一个 ZIP_STORED 角色包 zip（对外分发用）
 
-# 目标架构（默认 sm8475 = K50U / 8 Gen 1）
+# 目标架构（2.47 支持：sm8450/sm8475/sm8550/sm8650/sm8750/sm8850；sm8475 = K50U / 8+ Gen 1）
 arch: "sm8475"
 
-# QNN SDK（在 WSL 内的路径）
-qnn_sdk_root: "/home/riorg/qnn_sdk"   # 例如 /home/riorg/qnn_sdk；空则尝试用 QNN_SDK_ROOT
+# QNN SDK（WSL 内路径，示例占位；个人配置填实际路径）
+qnn_sdk_root: "/home/<user>/qnn_sdk"  # 留空则尝试用环境变量 QNN_SDK_ROOT
 sdk_version: "2.47"
 wsl_distro: "Ubuntu-2204-QNN"        # Windows 下跑 QNN 编译用的 WSL 发行版（可留空用默认）
 
@@ -21,8 +21,9 @@ onnx:
     phone: [1, 224, 768]
     rnd: [1, 192, 224]
 
-# HTP 配置（backend_extensions / htp_config）
-htp_cfg_dir: "./htp_cfg"
+# HTP 配置：默认按 sdk_version + arch 自动选 htp_cfg/<sdk_version>/<arch>/
+# 只有自定义配置目录时才取消下一行并填写（模板含相对路径，convert.py 会解析成绝对路径）
+# htp_cfg_dir: ""
 
 # 要编译的组件（角色件）。每个组件 = 一个 ONNX -> DLC -> context binary。
 # inputs 里的 key/value 会拼成 snpe-onnx-to-dlc 的 -d 参数（按实际 ONNX 改）。

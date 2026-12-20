@@ -43,6 +43,8 @@ class VoiceChangeRvcEngine(
     private val pRms: Float = 0.75f,
     private val pIdx: Float = 0.5f,
     private val pProt: Float = 0.4f,
+    private val pF0: String = "rmvpe",
+    private val pBrightness: Int = 0,
 ) : HookRvcBridge.Handler {
 
     companion object {
@@ -171,7 +173,7 @@ class VoiceChangeRvcEngine(
             lastThread = t
             t.start()
         }
-        Log.i(TAG, "started key=$pKey rms=$pRms idx=$pIdx prot=$pProt " +
+        Log.i(TAG, "started key=$pKey rms=$pRms idx=$pIdx prot=$pProt f0=$pF0 brightness=$pBrightness " +
                 "role=${RoleManager.currentRoleDir(appCtx.filesDir, appCtx.getSharedPreferences("rvc_prefs", Context.MODE_PRIVATE)) ?: "files_dir"} " +
                 "soc=${RoleManager.effectiveSoc()}")
     }
@@ -464,7 +466,7 @@ class VoiceChangeRvcEngine(
         )
         val soc = RoleManager.effectiveSoc()
         val t0 = System.nanoTime()
-        Log.i(TAG, "stream_create start key=$pKey rms=$pRms idx=$pIdx prot=$pProt " +
+        Log.i(TAG, "stream_create start key=$pKey rms=$pRms idx=$pIdx prot=$pProt f0=$pF0 brightness=$pBrightness " +
                 "role=${roleDir ?: "files_dir"} soc=$soc")
         // 共享 rvc_api.stream_* / _STREAM。
         mod.callAttr(
@@ -477,6 +479,7 @@ class VoiceChangeRvcEngine(
             RVC_F0_WIN, RVC_FUTURE,
             roleDir,
             soc,
+            pF0, pBrightness / 100f,
         )
         // 预热 6 块 370ms 静音；之后 onReset 不再清 Python 状态。
         val warm = ByteArray(BLOCK_48K * WARM_BLOCKS * 4)

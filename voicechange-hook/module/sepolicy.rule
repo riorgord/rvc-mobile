@@ -1,0 +1,17 @@
+# voicechange_hook_replacer sepolicy.rule (v0.3 bridge M0)
+#
+# 本模块替换 system/lib64、system_ext/lib64 下同名替身库(文件上下文由安装时 chcon 对齐),
+# 并新增一条与旧 HAL 线路独立的桥接线路:
+#   audioserver(替身库客户端) -> AF_UNIX /data/vendor/audio/vc_rvc.sock
+#   <- root 中继 rvc_vc_relay -> TCP 127.0.0.1:24682 <- RVC App
+#
+# root 域规则因环境而异(KSU=su, Magisk=magisk), 由 customize.sh 按环境动态追加到本文件;
+# 这里只放跨环境公共规则, 避免引用缺失类型导致整份 apply 失败连坐。
+#
+# 公共: audioserver 访问 /data/vendor/audio 下的 Unix socket 及 peer socket
+allow audioserver vendor_audio_data_file dir { search read open getattr }
+allow audioserver vendor_audio_data_file sock_file { read write open getattr }
+allow audioserver vendor_audio_data_file unix_stream_socket { connect connectto read write getattr shutdown getopt setopt }
+
+# 兜底: 若某些版本把客户端 socket 也标成 audioserver/系统域, 允许本域 socket 基础操作
+allow audioserver audioserver unix_stream_socket { create bind listen accept read write getattr setattr shutdown }

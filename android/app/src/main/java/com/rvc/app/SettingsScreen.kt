@@ -1,6 +1,7 @@
 package com.rvc.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,6 +46,9 @@ fun SettingsScreen(
     val guard by vm.guard.collectAsState()
     val installLog by vm.installLog.collectAsState()
     val installPendingReboot by vm.installPendingReboot.collectAsState()
+    val sidebarInstallLog by vm.sidebarInstallLog.collectAsState()
+    val voiceModuleVersion by vm.voiceModuleVersion.collectAsState()
+    val sidebarModuleVersion by vm.sidebarModuleVersion.collectAsState()
     val uninstallLog by vm.uninstallLog.collectAsState()
     val uninstallFinished by vm.uninstallFinished.collectAsState()
     val uninstallNeedReboot by vm.uninstallNeedReboot.collectAsState()
@@ -74,11 +78,29 @@ fun SettingsScreen(
             .padding(contentPadding),
     ) {
         item(key = "vc-module") {
-            ArrowPreference(
-                title = "安装 / 更新变声注入模块",
-                summary = "替换小米音频变声库（Magisk/KernelSU，需 root）；重启后生效",
-                onClick = { vm.installVoiceChangeModule() },
-            )
+            val installedVersion = voiceModuleVersion
+            if (installedVersion != null) {
+                Card(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 8.dp)
+                        .fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(text = "变声注入模块")
+                        Text(
+                            text = "✓ 已安装 $installedVersion",
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                }
+            } else {
+                ArrowPreference(
+                    title = "安装 / 更新变声注入模块",
+                    summary = "替换小米音频变声库（Magisk/KernelSU，需 root）；重启后生效",
+                    onClick = { vm.installVoiceChangeModule() },
+                )
+            }
         }
 
         if (installLog != null) {
@@ -90,6 +112,47 @@ fun SettingsScreen(
                 ) {
                     Text(
                         text = installLog ?: "",
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+            }
+        }
+
+        item(key = "sidebar-module") {
+            val installedVersion = sidebarModuleVersion
+            if (installedVersion != null) {
+                Card(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 8.dp)
+                        .fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(text = "侧栏模块")
+                        Text(
+                            text = "✓ 已安装 $installedVersion",
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                }
+            } else {
+                ArrowPreference(
+                    title = "安装 / 更新侧栏模块",
+                    summary = "小米游戏加速侧栏的注入变声（LSPosed 模块，需已装 LSPosed）",
+                    onClick = { vm.installSidebarModule() },
+                )
+            }
+        }
+
+        if (sidebarInstallLog != null) {
+            item(key = "sidebar-install-log") {
+                Card(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 8.dp),
+                ) {
+                    Text(
+                        text = sidebarInstallLog ?: "",
                         modifier = Modifier.padding(16.dp),
                     )
                 }

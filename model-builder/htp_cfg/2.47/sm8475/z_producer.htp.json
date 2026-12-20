@@ -1,7 +1,9 @@
 {
   "graphs": [
     {
-      "graph_names": ["z_producer"],
+      "graph_names": [
+        "z_producer"
+      ],
       "O": 0,
       "vtcm_mb": 4,
       "hvx_threads": 0
@@ -12,7 +14,11 @@
       "soc_id": 42,
       "dsp_arch": "v69",
       "pd_session": "unsigned",
-      "cores": [ { "perf_profile": "burst" } ]
+      "cores": [
+        {
+          "perf_profile": "burst"
+        }
+      ]
     }
   ]
 }

@@ -1,335 +1,299 @@
-# RVC 模型转换手册（rvc-model-builder）
+# RVC 模型转换手册（model-builder）
 
-把**官方整合包微调好的 RVC 模型**（`.pth` + `.index`）批量转换成手机端可用的**角色包**（QNN context binary + 音色索引 + manifest）。
+把 RVC v2 官方整合包微调好的模型（`.pth` + `.index`）转换成手机 App 可直接导入的**角色包 zip**。
 
-本手册同时写给三类人/AI 看：**Windows 傻瓜用户**、**技术用户**、**本地 Agent / AI 开发者**。
-请先读第 1 章，对号入座，再按对应路径走。
+> 状态：**可用链路，不是骨架**。`convert.py` / `export_onnx.py` / `build_index.py` / `pack_role.py` 已跑通过 `naiqiawang`、`jielaide`（`sm8475` 与 `sm8750` 8 Elite）。`test_out/` 是本地转换产物，已 gitignore，不随仓库提交。
 
 ---
 
-## 1. 三条路径，先对号入座
+## 1. 当前环境与路径（2026-12 更新）
 
-| 你是哪种人 | 走哪条 |
+| 项目 | 路径 / 说明 |
 |---|---|
-| Windows 用户，不想装任何东西 | **第 2 章**：网页 AI 当老师 → 装本地 Agent → 把本手册丢给本地 Agent |
-| 技术用户（Ubuntu / WSL2 / Docker） | **第 4、5、6 章**：自己装环境、自己跑 |
-| AI / 本地 Agent（有命令行执行能力） | **第 3、4、5、6 章**：按执行规范照做 |
+| 当前 RVC 整合包 | `<RVC_PKG>` |
+| RVC Python | `<RVC_PKG>\runtime\python.exe`（Python 3.12, torch 2.7.1+cu118, transformers 4.49, faiss, librosa, soundfile, onnxruntime；已补装 `onnx 1.17.0` 供 `torch.onnx.export` 使用） |
+| 新 RVC 模型布局 | `infer/module/models.py`、`infer/hubert.py` + `assets/hubert_base`（Transformers HuBERT） |
+| 旧 RVC 目录 | `<OLD_RVC_DIR>`：老代码/老运行环境，`assets/weights` 留作模型仓库；新转换不从这里跑 |
+| 参考音频示例 | `<REF_WAV>` |
+| WSL 发行版 | `Ubuntu-2204-QNN`（不是默认 Ubuntu） |
+| QNN SDK | `<QNN_SDK_ROOT>`（QAIRT 2.47） |
+| HTP 配置 | `htp_cfg/<sdk_version>/<arch>/`（按 QNN SDK 版本归档；`2.47` 覆盖 sm8450 / sm8475 / sm8550 / sm8650 / sm8750 / sm8850 6 个 8 系 SoC） |
+| 共享投影矩阵 | `shared_src/periphery/proj.bin`（`build_index.py` 需要；也可在 config 用 `proj_path` 指向已有位置） |
 
-> 无论哪条路，**最终都是在本机执行转换**，不是云端跑。第 2 章只是帮你把“谁来敲命令”外包给本地 Agent。
+旧 RVC 目录只存放挑选后的旧模型；**新模型转换统一使用 `<RVC_PKG>`**。
 
----
-
-## 2. Windows 傻瓜路径：网页 AI 当老师
-
-你不需要懂 Linux、不需要装 WSL/Docker 到能自己用。你的角色只是“把老师请来、把活交给本地 Agent”。
-
-### 2.1 打开任意网页 AI（豆包都行）
-
-复制下面这段，发给它：
-
-```text
-请手把手教我在 Windows 上安装一个本地 agent 框架：
-1. 要免费或便宜、安装省事、能执行命令行操作的；
-2. 需要配置 API 密钥/令牌的话，教我去生成、配置好；
-3. 装好后告诉我，怎么把我手上的一份操作手册（Markdown 文件）交给它，让它照着自动执行。
-
-过程中请一步一步来，我完全不懂技术，每次只让我做一个动作，并告诉我为什么要做。
-```
-
-### 2.2 老师装好后
-
-把**本手册（README.md）整个文件**丢给本地 Agent，对它说：
-
-```text
-请严格按照这份手册执行：先做环境侦察（第 4 章），再准备环境（第 5 章），
-然后按第 6 章把模型转成角色包。遇到需要我授权的（管理员、重启）就停下来提示我。
-模型文件在：<在这里写你的 .pth 和 .index 路径>
-```
-
-### 2.3 你需要配合的点（仅这些）
-
-- 管理员授权弹窗：点“允许”
-- 需要重启 Windows：照做，重启后重新打开 Agent 继续
-- 下载 QNN SDK 需要注册 Qualcomm 账号：按 Agent 给的链接去注册（免费）
-
-> 你不需要记住任何命令。所有“听不懂”的都让 Agent 解释。
-
----
-
-## 3. 给本地 Agent / AI 的执行规范（硬性）
-
-如果你是 AI 或本地 Agent，请遵守以下纪律，否则容易白跑：
-
-1. **第一件事必须是环境侦察（第 4 章）**，不许跳过、不许假设。
-2. **`check_env.sh` 只当交叉验证**，它的输出可能是错的；以第 4 章你自己跑出来的事实为准。
-3. **每一步执行完要自检**：预期输出对不上 → 停下来，贴日志，不硬猜。
-4. **失败时**：把完整错误贴给用户，并给出 2~3 个可能原因和处理建议，而不是自己乱改配置重试。
-5. **拿不准就问用户**，特别是：SDK 实际路径、是否 WSL、模型文件路径、是否愿意花时间下载大文件。
-6. 每完成一个大阶段，输出一行小结：`[阶段] 完成/失败，下一步是 ...`，方便用户追踪。
-
----
-
-## 4. 环境侦察清单（必做）
-
-> 目的：搞清楚“我现在到底在什么环境里跑”。**先跑下面这些，把输出看完再往下走。**
-
-```bash
-# 4.1 这是什么系统？
-uname -a
-cat /etc/os-release
-
-# 4.2 是不是 WSL？（有 microsoft 字样就是 WSL）
-grep -i microsoft /proc/version
-
-# 4.3 能不能用 Docker？
-docker --version 2>/dev/null
-
-# 4.4 QNN SDK 在哪？环境变量有没有？
-echo "QNN_SDK_ROOT=$QNN_SDK_ROOT"
-which qnn-context-binary-generator 2>/dev/null
-which snpe-onnx-to-dlc 2>/dev/null
-ls -d /home/*/qnn_sdk /opt/qnn* /mnt/*/qnn* 2>/dev/null
-
-# 4.5 Python / 依赖
-python3 --version
-pip3 list 2>/dev/null | grep -iE "onnx|torch|numpy"
-
-# 4.6 当前目录、磁盘空间、权限
-pwd
-df -h .
-id
-```
-
-### 4.2 怎么判断“我在哪种环境”
-
-| 看到什么 | 结论 |
-|---|---|
-| `/proc/version` 里有 `microsoft` | **WSL2**，路径按 `/mnt/c/...`、`/mnt/d/...` 走 |
-| `/etc/os-release` 是 Ubuntu 22.04，且不是 WSL | **Ubuntu 原生** |
-| `docker --version` 有输出、当前在容器里（`/proc/1/cgroup` 有 docker 字样） | **Docker 容器** |
-| 以上都不是 | 停下，问用户怎么装 |
-
-> 侦察完把结论写下来：`当前环境 = <Ubuntu原生 / WSL2 / Docker>`，`SDK = <有/没有，路径>`，`Python = <版本>`。
-
----
-
-## 5. 环境准备
-
-### 5.1 Ubuntu 22.04 原生
-
-直接跳到 5.4。
-
-### 5.2 Windows → WSL2（推荐给 Windows 用户）
-
-在 **PowerShell（管理员）** 里执行：
+依赖检查（新 runtime 需要 `onnx`；`torch.onnx.export` 在导出末尾会 import 它，缺失会报 `Module onnx is not installed`）：
 
 ```powershell
-wsl --install -d Ubuntu-22.04
+& '<RVC_PKG>\runtime\python.exe' -c "import torch, numpy, librosa, soundfile, faiss, yaml, transformers, onnx; print(torch.__version__, torch.cuda.is_available(), onnx.__version__)"
+# 若缺 onnx: & '<RVC_PKG>\runtime\python.exe' -m pip install onnx==1.17.0
 ```
 
-- 首次会要求**重启一次**。
-- 重启后打开“Ubuntu”开始菜单项，完成用户名/密码设置。
-- 进入 WSL 后，后续所有命令都在 WSL 终端里跑（路径形如 `/mnt/d/...`）。
-
-### 5.3 Docker（备选，已有 Docker 的人）
-
-```bash
-docker run -it --rm -v "$(pwd):/work" ubuntu:22.04 bash
-apt-get update && apt-get install -y python3 python3-pip unzip curl
-```
-
-### 5.4 QNN SDK 2.47
-
-- **下载地址**：Qualcomm 开发者官网（需免费注册账号）。搜索关键字：`Qualcomm AI Engine Direct (QNN) SDK`，选择 **Linux x86_64** 版本 **2.47**。
-- 下载后解压到一个固定目录，例如：
-  ```bash
-  mkdir -p ~/qnn_sdk && tar -xzf qnn-sdk-2.47-linux-x86_64.tar.gz -C ~/qnn_sdk
-  ```
-- **每次转换前都要加载环境**（把路径换成你实际的）：
-  ```bash
-  source ~/qnn_sdk/bin/envsetup.sh
-  ```
-  或者设环境变量：
-  ```bash
-  export QNN_SDK_ROOT=~/qnn_sdk
-  ```
-- 自检：`which qnn-context-binary-generator` 有输出即 OK。
-
-> 备注：2.47 只是当前验证过的版本。以后适配新soc可能要换 SDK 版本，届时在本手册追加“版本对照表”。
-
-### 5.5 Python 依赖
-
-```bash
-python3 -m pip install --upgrade pip
-python3 -m pip install numpy onnx onnxruntime torch
-```
-
-> `torch` 只用于 `.pth → ONNX` 导出那一步。
+`export_onnx.py` 已兼容新 RVC 包布局（`infer.module.models` + Transformers HuBERT），也保留旧布局（`infer.lib.infer_pack.models` + fairseq `hubert_base.pt`）回退。实测两种 HuBERT 输出形状一致、余弦相似度约 `0.9999999`。改 `graph.name` 时优先用 `onnx`；若某环境仍缺 `onnx` 包，脚本内置的 protobuf 最小改写逻辑也能直接改 `graph.name`。
 
 ---
 
-## 6. 转换流程（核心）
+## 2. 模型资产分两类
 
-> 通用流程：`.pth → ONNX → DLC → QNN .bin`，再处理索引，最后组装角色包。
-> 详细已验证命令以 `mobile_prep/onnx/` 下现有脚本为参照（本工具会逐步把这些脚本的参数化）。
+### 2.1 共享件（shared，全角色共用）
 
-### 6.1 `.pth` → ONNX
+按 SoC 编译，不放进角色包，App 首次启动或版本升级时从目录下载 / SAF 导入：
 
-```bash
-python3 scripts/export_onnx.py --pth /path/to/G_xxxx.pth --out ./out/model.onnx
+- `models/hubert_mix_def_t4800.bin`
+- `models/rmvpe_fp32_64.bin.bin`
+- `models/fcpe_256.bin`
+- `models/df3r_T18_emb.onnx`
+- `periphery/mel_basis.bin`
+- `periphery/emb_params.npz`
+- `periphery/sine_params.json`
+- `periphery/cent_table.bin`
+- `periphery/proj.bin`
+
+共享件 manifest 示例：
+
+```json
+{"type":"shared","arch":"sm8475","sdk_version":"2.47","version":1}
 ```
 
-- 提取模型里的生成器（net_g）权重，导出 ONNX。
-- 导出参数（输入形状、动态轴等）见 `config.yaml`。
-- 预期输出：`model.onnx` 生成，且 `onnx.checker` 通过。
+- `version` 是整数；App `MIN_MODEL_VERSION = 1`，在线目录里 shared 的 `version` 高于本机已装版本时触发更新。
+- 换音色通常**不需要重建 shared**；除非共享件内容/SoC 变化。
 
-> ⚠️ 这一步依赖 RVC 官方导出逻辑，不同模型（v2/v3、蒸馏版）细节可能不同。先跑，失败贴日志。
+### 2.2 角色包（role，一个音色一个 zip）
 
-### 6.2 ONNX → DLC
+ZIP_STORED（不压缩）单文件，解压到 App 私有目录 `files/roles/<model_id>/`：
 
-```bash
-snpe-onnx-to-dlc --input_network ./out/model.onnx \
-  --float_bitwidth 32 \
-  -d phone 1,224,768 \
-  -d rnd 1,192,224 \
-  --output_path ./out/model.dlc
-```
-
-> 输入名和形状**按模型实际定义写**（上面的 phone/rnd 只是例子，来自已验证的 jielaide 脚本）。
-
-### 6.3 DLC → QNN context binary（角色件）
-
-```bash
-qnn-context-binary-generator \
-  --dlc_path ./out/model.dlc \
-  --backend $QNN_SDK_ROOT/lib/x86_64-linux-clang/libQnnHtp.so \
-  --config_file ./htp_cfg/backend_extensions.json \
-  --binary_file ./out/model.sm8475.bin \
-  --output_dir ./out
-```
-
-- `--binary_file` 的名字带架构后缀，例如 `dec_short_t61.sm8475.bin`。
-- `htp_cfg/` 下是已验证的 HTP 配置（backend_extensions.json + htp_config.json），后续按架构扩展。
-- 预期输出：`model.sm8475.bin.bin`（注意可能带 `.bin.bin` 双后缀，App 侧就是按这个名加载的）。
-
-### 6.4 索引处理（音色索引）
-
-```bash
-python3 scripts/build_index.py --index /path/to/xxx.index --out ./out/
-```
-
-- 产出 App 需要的索引文件（`idx256.bin` / `naiqiawang_idx.bin`，具体以角色包清单为准）。
-
-### 6.5 组装角色包 + manifest
-
-**角色包 = 单个 zip（store 不压缩），一个角色一个文件**，像 `.mcpack` 一样：分发就一个文件，使用时从里面直接取条目。
-
-zip 内部结构（示例）：
-
-```
-角色名.zip            ← ZIP_STORED（只打包不压缩）
+```text
+<model_id>/
 ├── manifest.json
-├── dec_short_t61.sm8475.bin.bin
-├── idx256.bin
-├── naiqiawang_idx.bin
-└── proj.bin          # 如该角色需要
+├── models/
+│   ├── z_producer.bin.bin
+│   └── dec_short_t61.bin.bin
+├── periphery/
+│   ├── naiqiawang_idx.bin          # 历史固定文件名（新角色也沿用！）
+│   ├── idx256.bin
+│   ├── ivf_cent768.bin
+│   ├── ivf_cent2.bin
+│   ├── ivf_members.bin
+│   └── ivf_offsets.bin
+└── testdata/
+    ├── gf_speaker_emb.bin          # model g，[256] LE float32
+    └── gf_rnd.bin                  # [224,192] 时间主序 LE float32
 ```
 
-> `output_dir/` 下会同时保留散文件目录，仅作本地调试用；**对外分发/给 App 用的是 zip**。
+**写死的文件名不能改**（App `rvc_stream.py` / `RoleManager.kt` 按这些名字找）：
 
-`manifest.json` 字段：
+- `models/z_producer.bin.bin`
+- `models/dec_short_t61.bin.bin`
+- `periphery/naiqiawang_idx.bin`（与角色名无关，沿用历史名）
+- `testdata/gf_speaker_emb.bin`、`testdata/gf_rnd.bin`
+
+角色 manifest（`convert.py` 自动生成 SHA256 清单）：
 
 ```json
 {
-  "model_id": "唯一ID，如 my_char_v1",
-  "name": "角色显示名",
-  "author": "模型训练者/作者",
-  "license": "许可类型",
-  "attribution": "作者要求的署名/注明方式",
+  "model_id": "ltv3",
+  "name": "洛天依",
+  "author": "",
+  "license": "",
+  "attribution": "",
   "arch": "sm8475",
   "sdk_version": "2.47",
   "files": [
-    {"name": "dec_short_t61.sm8475.bin.bin", "sha256": "..."},
-    {"name": "idx256.bin", "sha256": "..."}
+    {"name": "models/z_producer.bin.bin", "sha256": "..."},
+    {"name": "models/dec_short_t61.bin.bin", "sha256": "..."}
   ]
 }
 ```
 
-> `python3 convert.py --config config.yaml` 会顺带生成 manifest、校验 SHA256，并打成一个 `ZIP_STORED` 的 zip。
+- `arch` 必须等于手机期望架构，App 导入时会校验；`sm8475`（K50 Ultra / 8+ / V69 soc_id=42）与 `sm8750`（8 Elite / V79 soc_id=69）的 context binary **不能混用**。
+- `model_id` 是角色身份；同 `model_id` 重新导入会整体替换旧角色目录。
+- `sdk_version` 记录转换 QNN SDK 版本（当前 `"2.47"`）。
+- 角色 manifest 没有单独 `version` 字段，靠 `model_id` + 文件 SHA256 校验。
+- `model-builder/catalog.json` 是共享目录 schema 示例（`schema: 1`）；实际 App 在线目录在远端仓库。`app_min_version: "0.2.0"` 目前仅解析字段，导入路径未看到强制校验。
 
 ---
 
-## 7. config.yaml（所有变量，满注释）
+## 3. 一键转换
 
-见同目录 `config.yaml`。所有可改项都在里面，**不要改脚本，只改配置**：
+### 3.1 输入准备
 
-- 模型路径、输出目录
-- 是否打包成 zip（`pack_as_zip: true`）
-- 架构（`arch: sm8475`）
-- SDK 路径 / 是否自动加载 envsetup
-- 各组件导出参数（输入名/形状/量化）
-- manifest 的作者、署名、许可
+- `.pth`：RVC v2 768 维模型，通常是最终检查点，例如 `<RVC_PKG>\assets\weights\ltv3.pth`；
+- `.index`：同角色 768 维 FAISS IVF 索引，训练日志目录下通常是 `added_IVF*.index`，例如 `logs/ltv3/added_IVF1665_Flat_nprobe_1_ltv3_v2.index`；
+- `rvc_pkg`：`<RVC_PKG>`；
+- `ref_wav`：任意一段干净参考音频（导出时确定特征/形状）；
+- `proj_path`：共享 `proj.bin`，见 `shared_src/periphery/proj.bin`。
 
----
+> 只支持 RVC v2 768 维（`SynthesizerTrnMs768NSFsid`）。v1/v3 模型需要改导出脚本，不能直接套用。
 
-## 8. 验证
+### 3.2 配置
 
-1. **qnn-net-run 自测**：用 `mobile_prep/phone_pkg/` 里的方式跑一遍生成的 `.bin`，对比参考输出。
-2. **手机 App 实测**：把角色包放到 App 的模型目录，发一条微信语音试听效果。
-3. **对照表**：确认与 PC 参考输出的相关性/SNR 达标（参考 `mobile_prep/output/*/full_metrics.json` 的做法）。
+每个音色/目标架构一份配置（个人配置不要提交进仓库，可直接放在 `test_out/` 下，已被 gitignore）：
 
----
+```yaml
+# 只示意字段；实际模型路径放个人配置，不写进仓库模板
+pth_path: "<RVC_PKG>\\assets\\weights\\<model>.pth"
+index_path: "<RVC_PKG>\\logs\\<model>\\added_IVF*.index"
+ref_wav: "<参考音频>.wav"
+rvc_pkg: "<RVC_PKG>"
+proj_path: "<model-builder>\\shared_src\\periphery\\proj.bin"
+verify_onnx: false
+device: "cuda"
 
-## 9. 常见报错对照表
+output_dir: "<model-builder>\\test_out\\<model>_out"
+pack_as_zip: true
 
-| 报错 | 原因 | 处理 |
-|---|---|---|
-| `qnn-context-binary-generator: command not found` | SDK 环境没加载 | `source $QNN_SDK_ROOT/bin/envsetup.sh` |
-| `snpe-onnx-to-dlc: command not found` | 缺 SNPE 工具 | 确认 SDK 里带 SNPE，或换 `qnn-onnx-converter` |
-| `failed to open libQnnHtp.so` | backend 路径不对 | 改成 `$QNN_SDK_ROOT/lib/x86_64-linux-clang/libQnnHtp.so` |
-| DLC 生成报 shape 不匹配 | 输入名/形状写错 | 用 `onnx` 打印模型输入，改 config.yaml |
-| `.bin.bin` 文件名奇怪 | 正常现象 | App 侧就是按 `.bin.bin` 加载，别改 |
+arch: "sm8475"      # 2.47 支持：sm8450/sm8475/sm8550/sm8650/sm8750/sm8850
+qnn_sdk_root: "/home/<user>/qnn_sdk"
+sdk_version: "2.47"
+wsl_distro: "Ubuntu-2204-QNN"
+# htp_cfg_dir 留空/不写 = 自动用 htp_cfg/<sdk_version>/<arch>/
+# 只有自定义配置目录时才填写：
+# htp_cfg_dir: "<自定义 HTP 配置目录>"
 
-（此表会随实测持续扩充。）
+components:
+  - name: "z_producer"
+    onnx: ""
+    float_bitwidth: 32
+    inputs:
+      phone: [1, 224, 768]
+      pitch_emb: [1, 224, 192]
+      lengths: [1]
+      rnd: [1, 192, 224]
+      g: [1, 256, 1]
+  - name: "dec_short_T61"
+    onnx: ""
+    float_bitwidth: 32
+    inputs:
+      z: [1, 192, 61]
+      sine: [1, 1, 24400]
+      g: [1, 256, 1]
 
----
-
-## 10. 输出与使用
-
-转换完成后得到：
-
-- **角色包**：一个 `角色名.zip`（`ZIP_STORED`），内含 `manifest.json` + 角色模型 + 索引文件。
-- 手机 App 里点“导入角色包”(SAF 文件选择器) 选这个 zip，App 读 `manifest.json`、逐文件 SHA256 校验后整包解压到私有目录 `filesDir/roles/<model_id>/`。
-- **共享件**：`build_shared.py` 产出 `shared.zip`（hubert / f0 / df3r / mel / emb / sine / cent_table / proj），App 首启自动探测抱脸/魔塔下载，失败可 SAF 手动导入；不随角色包分发。
-- App 选中角色后，实时链路从 `roles/<model_id>/` 读角色件、从共享目录读共享件。
-
-> 本脚本只负责“转换产出”，不涉及任何发布/上传流程。
-
----
-
-## 11. 附录：给 AI 的执行纪律（重申）
-
-1. 不盲信 `check_env.sh`，以第 4 章手动侦察为准。
-2. 每步自检，预期输出对不上就停。
-3. 失败贴日志，给原因 + 处理建议，不乱改配置重试。
-4. 拿不准就问用户（SDK 路径、是否 WSL、模型路径、大文件下载意愿）。
-5. 每阶段结束输出一行小结。
-
----
-
-## 配套文件
-
-```
-setup.sh          # 环境准备（可被 Agent 直接执行）
-check_env.sh      # 只输出事实，不做判决
-convert.py        # 唯一入口，config 驱动，非交互
-config.yaml       # 全注释变量
-export_onnx.py    # .pth → ONNX
-build_index.py    # .index → App 索引
-build_shared.py   # App 共享件 → shared.zip（首启下载/SAF 导入用）
-pack_role.py      # 组装 ZIP_STORED 角色包 + manifest + SHA256
-manifests/        # manifest 模板
-htp_cfg/          # HTP 配置（backend_extensions / htp_config）
+manifest:
+  model_id: "<model>"
+  name: "<角色名>"
+  author: ""
+  license: ""
+  attribution: ""
 ```
 
-> v1 状态：README 是完整骨架，脚本是占位；`mobile_prep/onnx/` 里已验证的脚本会逐步搬进来参数化。
+- `sdk_version: "2.47"` + `arch: sm8475` 自动选 `htp_cfg/2.47/sm8475/`（soc_id=42 / v69）；`sm8750` 自动选 `htp_cfg/2.47/sm8750/`（soc_id=69 / v79）。
+- 2.47 的 6 个 8 系 SoC 模板都在 `htp_cfg/2.47/<arch>/`；各 SoC 的 `soc_id`/`dsp_arch` 与验证状态见 `htp_cfg/README.md`（目前只有 sm8475 真机验证，sm8750 编译通过未真机，sm8450/sm8550/sm8650/sm8850 为待验证模板）。
+- 不要把不同 SoC 的配置目录混用；`8 Elite Gen 6（2026-09 发布）` 不在 QNN 2.47 的官方支持表内，等新 SDK 更新后再新建 `htp_cfg/<新版本>/<soc>/`，不猜 `soc_id`/`dsp_arch`。
+
+### 3.3 运行
+
+```powershell
+$py = '<RVC_PKG>\runtime\python.exe'
+& $py '<REPO>\model-builder\convert.py' --config '<REPO>\model-builder\test_out\ltv3_sm8475.yaml'
+```
+
+`convert.py` 全链路五步：
+
+1. `export_onnx.py`：`.pth` → `z_producer.onnx` + `dec_short_T61.onnx` + `g.bin` / `rnd.bin`；
+2. WSL QNN：`snpe-onnx-to-dlc --float_bitwidth 32` → DLC；`qnn-context-binary-generator` → context binary；
+3. `build_index.py`：`.index` + `proj.bin` → 6 个索引文件；
+4. 组装 `role_pack/`（`models/`、`testdata/`、`periphery/`、`manifest.json`）；
+5. `pack_role.py`：打成 `<model_id>.zip`。
+
+### 3.4 关键参数（导出与编译）
+
+导出/部署契约（App `rvc_stream.py` 依赖，不要改）：
+
+- `z_producer` 输入：`phone [1,224,768]`、`pitch_emb [1,224,192]`、`lengths [1]`、`rnd [1,192,224]`、`g [1,256,1]`；输出 `z [1,192,224]`；
+- `dec_short_T61` 输入：`z [1,192,61]`、`sine [1,1,24400]`、`g [1,256,1]`；输出 `audio`；
+- 固定流式参数：`WIN=224`、`B=37`（每块新帧）、`R=12`、`WDEC=61`；
+- ONNX 图名必须分别等于 `z_producer`、`dec_short_T61`（图名 = DLC 输出文件名 = htp 配置 `graph_names`，三者必须一致，否则 vtcm/O 配置静默失效）。
+
+编译注意：
+
+- **V69（sm8475）只走 FP32 compute**。V69 上 fp16 卷积路径会出 NaN，不能改用 fp16；其他 SoC 模板未验证，首次使用前先编译并真机测试；
+- `snpe-onnx-to-dlc` 的 `-d` 维度用逗号（`1,224,768`），配置里已经写好；
+- `qnn-context-binary-generator` 的 platform config 必须是 `{"backend_extensions": {...}}` 包装（`htp_cfg/<sdk_version>/<arch>/*.backend.json`），直接传 `graphs/devices` 顶层会被 Unknown Key 忽略；
+- 模板里的 `config_file_path` 用相对路径 `"./<name>.htp.json"`，不含个人绝对路径；`convert.py` 编译前把它解析为当前机器的 WSL 绝对路径并写到 `<output_dir>/htp_cfg_resolved/<name>.backend.json` 再交给 QNN；
+- `htp_cfg/2.47` 当前图参数：`z_producer` O=0/vtcm=4MB/hvx=0；`dec_short_T61` O=3/vtcm=8MB/hvx=4；`pd_session=unsigned`、`perf_profile=burst`（只有 sm8475 真机验证、sm8750 编译通过；其余为模板）；
+- `--preserve_io_datatype` 是量化/精度边界保留开关；当前 RVC FP32 导出使用 `--float_bitwidth 32`。
+
+---
+
+## 4. 分步命令（排障用）
+
+```powershell
+$py = '<RVC_PKG>\runtime\python.exe'
+$mb = '<REPO>\model-builder'
+
+# 1) 只导出 ONNX
+& $py "$mb\export_onnx.py" --pth "<pth>" --ref-wav "<wav>" --rvc-pkg "<RVC_PKG>" --out "<out>\onnx" --device cuda
+
+# 2) 只处理索引
+& $py "$mb\build_index.py" --index "<index>" --proj "$mb\shared_src\periphery\proj.bin" --out "<out>\role_pack"
+
+# 3) 打包
+& $py "$mb\pack_role.py" --dir "<out>\role_pack" --out "<out>\<model_id>.zip"
+```
+
+新 runtime 已装 `onnx 1.17.0`（供 `torch.onnx.export` 与图名校验）；旧 runtime 的 `onnx 1.14` 可做交叉校验。若环境缺 `onnx`，`export_onnx.py` 走内置 protobuf 改写回退，但 `torch.onnx.export` 本身仍需 `onnx`，建议直接装 `onnx==1.17.0`。
+
+---
+
+## 5. 转换坑位 / 纪律
+
+1. **固定文件名不要改**：`z_producer.bin.bin`、`dec_short_t61.bin.bin`、`periphery/naiqiawang_idx.bin`、`testdata/gf_speaker_emb.bin`、`testdata/gf_rnd.bin`。
+2. **固定输入形状**：不要恢复成动态维度；旧项 `-d` 动态图 + 特定转换参数曾触发 `/Transpose speaker_emb` 解析失败。当前 `export_onnx.py` 导出固定形状，`convert.py` 按 `inputs` 配置固定形状传 `-d`。
+3. **图名三者一致**：ONNX `graph.name` = DLC 文件名 = `htp_cfg/<sdk_version>/<arch>/` 的 `graph_names`；否则 HTP 配置不生效。
+4. **V69 禁止 fp16 卷积**：sm8475 必须 FP32。
+5. **SoC/HTP 不能混**：配置按 `htp_cfg/<sdk_version>/<arch>/` 自动匹配；2.47 的 6 个 SoC 分别是 sm8450(36/v69)、sm8475(42/v69)、sm8550(43/v73)、sm8650(57/v75)、sm8750(69/v79)、sm8850(87/v81)。只有 sm8475 真机验证，其余模板用前先验证。
+6. **HTP 配置按 SDK 版本归档**：新增 QAIRT 版本时建立新目录（如 `htp_cfg/2.48/...`），不覆盖 2.47；新 SoC（如 8 Elite Gen 6）等官方 SDK 表给出支持后再加。
+7. **旧 `install -r` 资产覆盖坑**：旧 APK 内嵌资产时代重装不会覆盖已有文件；现在角色走 `RoleManager` 导入，同 `model_id` 会先删旧目录再解压，不受该坑影响。但共享件仍按 `version` 管理，升级共享件要 bump `version`。
+8. **模型/音色版权**：只转换/分发自己有授权或允许使用的音色；不要把未授权模型或训练数据提交到仓库/公共目录。
+9. `model-builder` 的旧文档曾经是“骨架/占位”，当前以本 README + `convert.py` / 配置 + `test_out/` 实测产物为准。
+
+---
+
+## 6. 校验与手机导入
+
+转换后检查：
+
+- `<out>/role_pack/manifest.json` 的 `arch`、`model_id`、`files` SHA256；
+- `<out>/<model_id>.zip` 存在且为 ZIP_STORED；
+- `onnx.checker` 通过，两个 ONNX 的 `graph.name` 分别为 `z_producer` / `dec_short_T61`；
+- `test_out/` 既有产物可做格式参照：`naiqiawang_out/naiqiawang.zip`（sm8475）、`jielaide.zip`（sm8475）、`jielaide_8e_out/jielaide.zip`（sm8750）。
+
+### 本次验证记录（2026-12-19，ltv3 / 洛天依）
+
+输入：`<RVC_PKG>\assets\weights\ltv3.pth`（最终检查点）+ `logs\ltv3\added_IVF1665_Flat_nprobe_1_ltv3_v2.index`（64935 帧，768 维 IVF）。
+
+| 目标 | 配置 | 输出 zip | 大小 | arch | 结果 |
+|---|---|---|---|---|---|
+| 8+ / K50U | `test_out/config.ltv3_sm8475.yaml` | `test_out/ltv3_out/ltv3.zip` | 331,953,732 B | sm8475 | ONNX 校验 cos=0.999999；manifest 10 文件 SHA256 全过；zip 完整 ZIP_STORED |
+| 8 Elite | `test_out/config.ltv3_8e.yaml` | `test_out/ltv3_8e_out/ltv3.zip` | 334,665,284 B | sm8750 | 同上 |
+
+- 8e 的 `dec_short_T61` context 编译在 V79 上耗时长（VTCM Allocation 约 397s，全程约 8 分钟），属正常耗时。
+- 两个 zip 都在 `role_pack/manifest.json` 内写 `model_id=ltv3`、`name=洛天依`、`sdk_version=2.47`；分别用各自 `arch` 的手机导入，不混用。
+
+手机侧（共享件已安装时）：
+
+1. 把角色 zip 传到手机/电脑可访问路径；
+2. App「模型包」页通过 SAF 导入 zip；
+3. App 校验 `arch` 与逐文件 SHA256，解压到 `files/roles/<model_id>/`；
+4. 在 App 或侧栏选新角色试听（同 `model_id` 会替换旧角色；不同 `model_id` 与原角色共存）。
+
+当前 K50U 共享件已安装 `shared-v69-42`（`version: 1`），手机上现役角色为 `naiqiawang`。`jielaide.zip`（sm8475）已构建好待导入。
+
+---
+
+## 7. 配套文件
+
+```text
+convert.py          # 唯一入口：export -> QNN -> index -> assemble -> pack
+export_onnx.py      # .pth -> z_producer.onnx / dec_short_T61.onnx / g.bin / rnd.bin
+build_index.py      # .index -> App 索引文件
+build_shared.py     # 生成共享件 shared.zip
+pack_role.py        # 角色目录 -> ZIP_STORED zip
+config.yaml         # 配置模板（个人配置另存，勿提交）
+catalog.json        # 目录 schema 示例
+scripts/rvc_hubert.py  # 旧版 fairseq HuBERT 实现（回退用）
+htp_cfg/README.md   # HTP 配置版本/SoC 覆盖表与验证状态
+htp_cfg/2.47/       # 按 QNN SDK 版本归档的 6 个 8 系 SoC 配置（sm8450/sm8475/sm8550/sm8650/sm8750/sm8850）
+shared_src/         # 共享件源（proj.bin 等）
+test_out/           # 本地转换产物（gitignore）
+```

@@ -18,7 +18,7 @@ data class RvcParams(
         rms = rms.coerceIn(0f, 1f),
         idx = idx.coerceIn(0f, 1f),
         prot = prot.coerceIn(0f, 0.5f),
-        f0 = if (f0 in setOf("fcpe", "rmvpe", "gf_ref")) f0 else "fcpe",
+        f0 = if (f0 in setOf("fcpe", "rmvpe")) f0 else "fcpe",
         brightness = brightness.coerceIn(0, 100),
     )
 

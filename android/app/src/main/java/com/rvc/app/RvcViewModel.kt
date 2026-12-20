@@ -68,6 +68,7 @@ class RvcViewModel(application: Application) : AndroidViewModel(application) {
     init {
         refreshRoles()
         refreshCatalogRoles()
+        refreshInstallState()
         RvcSidebarCache.writeAsync(getApplication())
     }
 
@@ -349,9 +350,35 @@ class RvcViewModel(application: Application) : AndroidViewModel(application) {
     val vcServiceConnected: StateFlow<Boolean> = VoiceChangeService.connected
     val vcServiceError: StateFlow<String?> = VoiceChangeService.lastError
 
+    /** 当前生效目标显示名（应用名优先，取不到回退包名；不含 UID）。 */
+    val vcActiveTargetLabel: StateFlow<String?> = VoiceChangeService.activeTargetLabel
+
     /** m2:3 替换线路触发通路：VoiceChangeHook.ROUTE_YOUME（默认）/ ROUTE_LEGACY（旧 C++ ABI）。 */
     private val _vcRoute = MutableStateFlow(VoiceChangeHook.loadRoute(application))
     val vcRoute: StateFlow<String> = _vcRoute.asStateFlow()
+
+    /** 变声目标 App 名单（多选；空名单时服务回退本 App 自身）。 */
+    private val _targetApps = MutableStateFlow(VoiceChangeHook.loadSavedTargets(application))
+    val targetApps: StateFlow<List<VoiceChangeHook.Target>> = _targetApps.asStateFlow()
+
+    /** 保存多选名单；运行中即时重算当前目标（不重启引擎，空名单回退自身）。 */
+    fun setTargetApps(targets: List<VoiceChangeHook.Target>) {
+        val clean = targets
+            .map { VoiceChangeHook.Target(it.uid, it.packageName.trim()) }
+            .filter { it.uid > 0 && it.packageName.isNotEmpty() }
+            .distinctBy { it.packageName }
+        if (clean == _targetApps.value) return
+        val ctx = getApplication<Application>()
+        VoiceChangeHook.saveTargets(ctx, clean)
+        _targetApps.value = clean
+        android.util.Log.i(
+            "RvcVM",
+            "setTargetApps n=${clean.size} pkgs=${clean.joinToString { it.packageName }}",
+        )
+        if (VoiceChangeService.isRunning() || VoiceChangeService.active.value) {
+            VoiceChangeService.onTargetsChanged()
+        }
+    }
 
     /** m2:3 切换触发通路；若替换线路正在运行，先停止并清参数，需用户重新开启。 */
     fun setVcRoute(route: String) {
@@ -416,8 +443,42 @@ class RvcViewModel(application: Application) : AndroidViewModel(application) {
     private val _soc = MutableStateFlow<String?>(null)
     val soc: StateFlow<String?> = _soc.asStateFlow()
 
+    /** 已安装版本检测：null = 未安装（或尚未完成检测）。 */
+    private val _voiceModuleVersion = MutableStateFlow<String?>(null)
+    val voiceModuleVersion: StateFlow<String?> = _voiceModuleVersion.asStateFlow()
+
+    private val _sidebarModuleVersion = MutableStateFlow<String?>(null)
+    val sidebarModuleVersion: StateFlow<String?> = _sidebarModuleVersion.asStateFlow()
+
+    /** 刷新注入模块 + 侧栏 APK 的已安装状态（root 读取可能耗时，放 IO）。 */
+    fun refreshInstallState() {
+        viewModelScope.launch {
+            val pair = withContext(Dispatchers.IO) {
+                val module = try {
+                    core.moduleInstalledVersion()
+                } catch (_: Throwable) {
+                    null
+                }
+                val sidebar = try {
+                    core.sidebarInstalledVersion()
+                } catch (_: Throwable) {
+                    null
+                }
+                module to sidebar
+            }
+            _voiceModuleVersion.value = pair.first
+            _sidebarModuleVersion.value = pair.second
+            android.util.Log.i(
+                "RvcVM",
+                "refreshInstallState module=${pair.first} sidebar=${pair.second}",
+            )
+        }
+    }
+
     fun refreshState() {
         _soc.value = RoleManager.effectiveSoc().ifEmpty { null }
+        _targetApps.value = VoiceChangeHook.loadSavedTargets(getApplication())
+        refreshInstallState()
     }
 
     /** 设备兼容性检测(DeviceGuard.evaluate,后台线程)。 */
@@ -494,6 +555,7 @@ class RvcViewModel(application: Application) : AndroidViewModel(application) {
                 sb.toString()
             }
             _installLog.value = log
+            refreshInstallState()
             if (log.contains("⑤ 安装/更新已提交")) {
                 _installPendingReboot.value = true
             }
@@ -511,6 +573,70 @@ class RvcViewModel(application: Application) : AndroidViewModel(application) {
     fun consumeInstallState() {
         _installLog.value = null
         _installPendingReboot.value = false
+    }
+
+    // ---------------- 侧栏 LSPosed 模块安装 ----------------
+
+    /** 侧栏模块安装结果(操作记录,UI 展示)。 */
+    private val _sidebarInstallLog = MutableStateFlow<String?>(null)
+    val sidebarInstallLog: StateFlow<String?> = _sidebarInstallLog.asStateFlow()
+    private val _sidebarInstalling = MutableStateFlow(false)
+
+    /** 安装/更新 APK 内置侧栏 LSPosed 模块(Magisk/KernelSU 通用 root pm install)。 */
+    fun installSidebarModule() {
+        if (_sidebarInstalling.value) return
+        _sidebarInstalling.value = true
+        _sidebarInstallLog.value = "正在安装侧栏模块…"
+        viewModelScope.launch {
+            try {
+                val log = withContext(Dispatchers.IO) {
+                    if (!core.hasRoot()) {
+                        return@withContext "✗ 未获得 root 授权:请先在 Magisk/KernelSU 中允许本应用"
+                    }
+                    val apk = core.copyBundledSidebarApk()
+                        ?: return@withContext "✗ 内置侧栏 APK 读取失败"
+                    try {
+                        // /sdcard 路径会被 SELinux 拒绝给 system_server 读取;先 root 拷到 /data/local/tmp。
+                        val cmd = "cp \"${apk.absolutePath}\" /data/local/tmp/rvc_sidebar.apk && " +
+                            "chmod 644 /data/local/tmp/rvc_sidebar.apk && " +
+                            "pm install -r /data/local/tmp/rvc_sidebar.apk; rc=\$?; " +
+                            "rm -f /data/local/tmp/rvc_sidebar.apk; exit \$rc"
+                        val (rc, out) = core.runSu(cmd)
+                        val tail = out.lineSequence()
+                            .map { it.trim() }
+                            .lastOrNull { it.isNotEmpty() }
+                            .orEmpty()
+                        if (rc == 0 && out.contains("Success", ignoreCase = true)) {
+                            buildString {
+                                appendLine("✓ 侧栏模块已安装/更新")
+                                appendLine("② 请在 LSPosed 中启用本模块并勾选作用域:")
+                                appendLine("   小爱安全中心 / 手机管家 (com.miui.securitycenter)")
+                                append("③ 强制停止安全中心或重启后生效")
+                            }
+                        } else {
+                            buildString {
+                                append("✗ 侧栏模块安装失败 (rc=$rc)")
+                                if (tail.isNotEmpty()) append(": $tail")
+                                if (out.isNotBlank()) {
+                                    append("\n")
+                                    append(out.trim().takeLast(300))
+                                }
+                            }
+                        }
+                    } finally {
+                        apk.delete()
+                    }
+                }
+                _sidebarInstallLog.value = log
+                refreshInstallState()
+            } finally {
+                _sidebarInstalling.value = false
+            }
+        }
+    }
+
+    fun consumeSidebarInstallState() {
+        _sidebarInstallLog.value = null
     }
 
     // ---------------- 恢复原版 / 完全卸载 ----------------
@@ -690,6 +816,10 @@ class RvcViewModel(application: Application) : AndroidViewModel(application) {
     private val _debugBrightness = MutableStateFlow(initialParams.brightness)
     val debugBrightness: StateFlow<Int> = _debugBrightness.asStateFlow()
 
+    /** 开发者模式专用 F0（仅 iSTFT 调试动作使用，允许 gf_ref；不影响实时变声）。 */
+    private val _debugTestF0 = MutableStateFlow("fcpe")
+    val debugTestF0: StateFlow<String> = _debugTestF0.asStateFlow()
+
     // 侧栏经 AIDL 修改参数时，同步刷新正在运行的 App UI 状态（仅改显示状态，
     // 不触发 persistParams/onParamsChanged，避免回调成环或额外停掉变声服务）。
     private val externalParamsListener = RvcParamsBus.Listener { p ->
@@ -697,7 +827,7 @@ class RvcViewModel(application: Application) : AndroidViewModel(application) {
         _debugRms.value = p.rms.coerceIn(0f, 1f).toString()
         _debugIdx.value = p.idx.coerceIn(0f, 1f).toString()
         _debugProt.value = p.prot.coerceIn(0f, 0.5f).toString()
-        _debugF0.value = if (p.f0 in setOf("fcpe", "rmvpe", "gf_ref")) p.f0 else "fcpe"
+        _debugF0.value = if (p.f0 in setOf("fcpe", "rmvpe")) p.f0 else "fcpe"
         _debugBrightness.value = p.brightness.coerceIn(0, 100)
     }
 
@@ -719,8 +849,14 @@ class RvcViewModel(application: Application) : AndroidViewModel(application) {
     fun setDebugRms(v: String) { _debugRms.value = v; persistParams(); onParamsChanged() }
     fun setDebugIdx(v: String) { _debugIdx.value = v; persistParams(); onParamsChanged() }
     fun setDebugProt(v: String) { _debugProt.value = v; persistParams(); onParamsChanged() }
-    fun setDebugF0(v: String) { _debugF0.value = v; persistParams(); onParamsChanged() }
+    fun setDebugF0(v: String) {
+        if (v !in setOf("fcpe", "rmvpe")) return
+        _debugF0.value = v; persistParams(); onParamsChanged()
+    }
     fun setDebugBrightness(v: Int) { _debugBrightness.value = v; persistParams(); onParamsChanged() }
+    fun setDebugTestF0(v: String) {
+        if (v in setOf("fcpe", "rmvpe", "gf_ref")) _debugTestF0.value = v
+    }
 
     /** 六个参数持久化到 rvc_prefs + 侧栏缓存(侧栏与 App 调试页共用)。 */
     private fun persistParams() {
@@ -821,9 +957,9 @@ class RvcViewModel(application: Application) : AndroidViewModel(application) {
     /** ② 拆分测速(z_producer + dec_short 滑窗)。 */
     fun runRoute2() = runPy("② 拆分测速", "RESULT_ROUTE2") { core.pySelfTestRoute2(_debugProfile.value) }
 
-    /** iSTFT dec 块级流式自测。 */
+    /** iSTFT dec 块级流式自测（开发者模式可单独选 gf_ref 调试参考输入）。 */
     fun runRoute2Istft() {
-        val f0m = _debugF0.value
+        val f0m = _debugTestF0.value
         val br = _debugBrightness.value / 100f
         runPy("iSTFT 拆分测速 (f0=$f0m b=$br)", "RESULT_ROUTE2_ISTFT") {
             core.pySelfTestRoute2Istft(_debugProfile.value, f0m, br)
@@ -929,7 +1065,10 @@ class RvcViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 val ms = withContext(Dispatchers.IO) {
-                    core.pyStreamCreate(_debugProfile.value, p.key, p.rms, 0f, p.prot, 64, 12)
+                    core.pyStreamCreate(
+                        _debugProfile.value, p.key, p.rms, 0f, p.prot, 64, 12,
+                        _debugF0.value, _debugBrightness.value / 100f,
+                    )
                     core.pyStreamMeasureLatency()
                 }
                 val s = "%.0f".format(ms)

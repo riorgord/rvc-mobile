@@ -70,8 +70,10 @@ class ZProducer(torch.nn.Module):
         x = x * math.sqrt(self.hidden_channels)
         x = self.lrelu(x)
         x = torch.transpose(x, 1, -1)
-        import sys
-        from infer.lib.infer_pack import commons
+        try:
+            from infer.module import commons
+        except ImportError:
+            from infer.lib.infer_pack import commons
         x_mask = torch.unsqueeze(commons.sequence_mask(lengths, x.size(2)), 1).to(x.dtype)
         x = self.encoder(x * x_mask, x_mask)
         stats = self.proj(x) * x_mask
@@ -119,6 +121,100 @@ class DecExt(torch.nn.Module):
         return x
 
 
+def _read_varint(buf, i):
+    val = 0
+    shift = 0
+    while True:
+        b = buf[i]
+        i += 1
+        val |= (b & 0x7F) << shift
+        if not (b & 0x80):
+            return val, i
+        shift += 7
+
+
+def _write_varint(v):
+    out = bytearray()
+    while True:
+        b = v & 0x7F
+        v >>= 7
+        if v:
+            out.append(b | 0x80)
+        else:
+            out.append(b)
+            return bytes(out)
+
+
+def _parse_fields(buf):
+    fields = []
+    i = 0
+    while i < len(buf):
+        key, i = _read_varint(buf, i)
+        fnum, wt = key >> 3, key & 7
+        if wt == 0:
+            val, i = _read_varint(buf, i)
+        elif wt == 2:
+            ln, i = _read_varint(buf, i)
+            val = bytes(buf[i:i + ln])
+            i += ln
+        elif wt == 5:
+            val = bytes(buf[i:i + 4])
+            i += 4
+        elif wt == 1:
+            val = bytes(buf[i:i + 8])
+            i += 8
+        else:
+            raise ValueError("unsupported protobuf wire type %d" % wt)
+        fields.append((fnum, wt, val))
+    return fields
+
+
+def _encode_field(fnum, wt, val):
+    key = _write_varint((fnum << 3) | wt)
+    if wt == 0:
+        return key + _write_varint(val)
+    if wt == 2:
+        return key + _write_varint(len(val)) + val
+    return key + val
+
+
+def rename_onnx_graph(path, gname):
+    """改 ONNX graph.name；有 onnx 包用 onnx，没有则只重写 ModelProto 第 7 字段中的 GraphProto.name。"""
+    try:
+        import onnx
+        mm = onnx.load(path)
+        mm.graph.name = gname
+        onnx.save(mm, path)
+    except ImportError:
+        with open(path, "rb") as f:
+            raw = f.read()
+        top = _parse_fields(raw)
+        out = bytearray()
+        found = False
+        for fnum, wt, val in top:
+            if fnum == 7 and wt == 2:
+                gfields = _parse_fields(val)
+                gout = bytearray()
+                has_name = False
+                for gf, gw, gv in gfields:
+                    if gf == 2 and gw == 2:
+                        gout += _encode_field(2, 2, gname.encode("utf-8"))
+                        has_name = True
+                    else:
+                        gout += _encode_field(gf, gw, gv)
+                if not has_name:
+                    gout = _encode_field(2, 2, gname.encode("utf-8")) + gout
+                out += _encode_field(7, 2, bytes(gout))
+                found = True
+            else:
+                out += _encode_field(fnum, wt, val)
+        if not found:
+            raise ValueError("ONNX ModelProto 缺少 graph 字段")
+        with open(path, "wb") as f:
+            f.write(out)
+    print("      graph name ->", gname)
+
+
 def main():
     ap = argparse.ArgumentParser(description="RVC .pth -> z_producer.onnx + dec_short.onnx")
     ap.add_argument("--pth", required=True, help="官方整合包微调好的 .pth")
@@ -141,10 +237,17 @@ def main():
 
     pkg = args.rvc_pkg
     sys.path.insert(0, pkg)
-    from infer.lib.infer_pack.models import SynthesizerTrnMs768NSFsid
-    from infer.lib.rmvpe import RMVPE
-    import rvc_hubert as RvcHubertModule
-    RvcHubert = RvcHubertModule.RvcHubert
+    try:
+        # 2026-07 新整合包布局：infer/module/models.py + infer/hubert.py(Transformers)
+        from infer.module.models import SynthesizerTrnMs768NSFsid
+    except ImportError:
+        from infer.lib.infer_pack.models import SynthesizerTrnMs768NSFsid
+    try:
+        from infer.rmvpe import RMVPE
+        new_rmvpe = True
+    except ImportError:
+        from infer.lib.rmvpe import RMVPE
+        new_rmvpe = False
 
     os.makedirs(args.out, exist_ok=True)
     torch.manual_seed(SEED)
@@ -173,12 +276,34 @@ def main():
 
     hubert_pt = args.hubert_pt or os.path.join(pkg, "assets", "hubert", "hubert_base.pt")
     rmvpe_pt = args.rmvpe_pt or os.path.join(pkg, "assets", "rmvpe", "rmvpe.pt")
-    model = RvcHubert.from_fairseq(hubert_pt, pos_mode="symmetric").eval().to(DEV)
     xv = torch.from_numpy(x).float().to(DEV)[None]
-    with torch.no_grad():
-        A50 = model(xv, w_back=nf50, w_fwd=nf50).cpu().numpy()[0]
+    hf_hubert_dir = os.path.join(pkg, "assets", "hubert_base")
+    if args.hubert_pt is None and os.path.isfile(os.path.join(pkg, "infer", "hubert.py")) and os.path.isfile(os.path.join(hf_hubert_dir, "config.json")):
+        # 新包：Transformers HuBERT（与训练特征提取同源）
+        from infer.hubert import load_hubert_model, hubert_audio_requires_normalization
+        hmodel = load_hubert_model(torch.device(DEV), is_half=False)
+        with torch.no_grad():
+            if hubert_audio_requires_normalization():
+                hsrc = F.layer_norm(xv, xv.shape)
+            else:
+                hsrc = xv
+            A50 = hmodel(input_values=hsrc, attention_mask=None, output_hidden_states=False, return_dict=True).last_hidden_state.float().cpu().numpy()[0]
+    else:
+        import rvc_hubert as RvcHubertModule
+        RvcHubert = RvcHubertModule.RvcHubert
+        model = RvcHubert.from_fairseq(hubert_pt, pos_mode="symmetric").eval().to(DEV)
+        with torch.no_grad():
+            A50 = model(xv, w_back=nf50, w_fwd=nf50).cpu().numpy()[0]
+    if A50.shape[0] < nf50:
+        A50 = np.concatenate([A50, np.repeat(A50[-1:], nf50 - A50.shape[0], axis=0)], axis=0)
+    elif A50.shape[0] > nf50:
+        A50 = A50[:nf50]
 
-    rmvpe = RMVPE(rmvpe_pt, is_half=False, device=torch.device(DEV))
+    if new_rmvpe:
+        # 新包 RMVPE 在 cuda 分支会按配置自动改 fp16，这里固定 CPU/fp32 以与导出精度一致
+        rmvpe = RMVPE(rmvpe_pt, is_half=False, device="cpu")
+    else:
+        rmvpe = RMVPE(rmvpe_pt, is_half=False, device=torch.device(DEV))
     xt = torch.from_numpy(x).float().to(DEV)
     with torch.no_grad():
         f0 = np.asarray(rmvpe.infer_from_audio(xt, thred=0.03))[:p_len].copy()
@@ -236,12 +361,8 @@ def main():
     print("      ->", p_dec)
 
     # ---------- 图名对齐（App 按图名绑 tensor；dlc 文件名=图名，htp 配置才生效） ----------
-    import onnx
     for path, gname in [(p_zp, "z_producer"), (p_dec, "dec_short_T61")]:
-        mm = onnx.load(path)
-        mm.graph.name = gname
-        onnx.save(mm, path)
-        print("      graph name ->", gname)
+        rename_onnx_graph(path, gname)
 
     # ---------- 保存角色常量（App testdata 布局） ----------
     # g: [256] 平铺；rnd: App 用 [1,224,192] 时间主序（DLC 输入布局）

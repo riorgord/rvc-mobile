@@ -112,18 +112,19 @@ class RvcCore(applicationContext: Context) {
         ensurePy()
         return py().callAttr("audition_process", nativeLibDir(), filesDir.absolutePath,
             uid(), in48k, false, key, rms, idx, prot, roleDir,
-            RoleManager.effectiveSoc(), f0m, brightness).toJava(ByteArray::class.java)
+            RoleManager.effectiveSoc(), f0m, brightness / 100f).toJava(ByteArray::class.java)
     }
 
     /** 创建流式会话(测延迟/实时链路)。 */
     fun pyStreamCreate(
         profile: Boolean, key: Int, rms: Float, idx: Float, prot: Float,
-        block: Int, nb: Int,
+        block: Int, nb: Int, f0m: String = "rmvpe", brightness: Float = 0f,
     ) {
         ensurePy()
         py().callAttr("stream_create", nativeLibDir(), filesDir.absolutePath,
             uid(), profile, key, rms, idx, prot, block, nb,
-            RoleManager.currentRoleDir(filesDir, prefs), RoleManager.effectiveSoc())
+            RoleManager.currentRoleDir(filesDir, prefs), RoleManager.effectiveSoc(),
+            f0m, brightness)
     }
 
     /** 测稳态 T_proc,返回毫秒。 */
@@ -152,6 +153,43 @@ class RvcCore(applicationContext: Context) {
                 return rc to out
             } catch (t: Throwable) {
                 // 这个 su 不存在/不可执行,试下一个
+            }
+        }
+        return -1 to ""
+    }
+
+    /**
+     * 在全局 mount namespace 执行 root 命令（Magisk/KernelSU `su -M`）。
+     *
+     * Android 11+ App 的 mount namespace 会隐藏其他 App 的 /data/data/<pkg>，
+     * 读取游戏空间等系统应用数据库时必须切到全局 namespace，否则文件表现为 ENOENT。
+     */
+    fun runSuWithMountMaster(cmd: String): Pair<Int, String> {
+        val candidates = listOf(
+            "su",
+            "/data/adb/ksu/bin/su",
+            "/system/bin/su",
+            "/system/xbin/su",
+            "/sbin/su",
+        )
+        for (su in candidates) {
+            try {
+                val p = ProcessBuilder(su, "-M", "-c", cmd)
+                    .redirectErrorStream(true).start()
+                val out = p.inputStream.bufferedReader().readText()
+                val rc = p.waitFor()
+                if (rc != 0 && out.contains("Unknown option", ignoreCase = true) &&
+                    out.contains("-M", ignoreCase = true)
+                ) {
+                    // 极老 su 不支持 -M：退回普通 su
+                    val p2 = ProcessBuilder(su, "-c", cmd)
+                        .redirectErrorStream(true).start()
+                    val out2 = p2.inputStream.bufferedReader().readText()
+                    return p2.waitFor() to out2
+                }
+                return rc to out
+            } catch (_: Throwable) {
+                // 这个 su 不存在/不可执行，试下一个
             }
         }
         return -1 to ""
@@ -203,12 +241,36 @@ class RvcCore(applicationContext: Context) {
         return out.trim().removePrefix("version=").ifBlank { null }
     }
 
+    /** 已装侧栏 LSPosed 模块版本（PackageManager 查 com.rvc.sidebar；未装返回 null）。 */
+    fun sidebarInstalledVersion(): String? {
+        return try {
+            val pi = ctx.packageManager.getPackageInfo("com.rvc.sidebar", 0)
+            pi.versionName?.takeIf { it.isNotBlank() } ?: pi.versionCode.toString()
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     /** 解出 APK 内置的变声注入模块包到外部目录。 */
     fun copyBundledModuleZip(): File? {
         return try {
             val dir = ctx.getExternalFilesDir(null) ?: ctx.filesDir
             val f = File(dir, "voicechange_hook_replacer.zip")
             ctx.assets.open("voicechange_hook_replacer.zip").use { input ->
+                f.outputStream().use { output -> input.copyTo(output) }
+            }
+            f
+        } catch (t: Throwable) {
+            null
+        }
+    }
+
+    /** 解出 APK 内置的侧栏 LSPosed 模块 APK 到外部目录。 */
+    fun copyBundledSidebarApk(): File? {
+        return try {
+            val dir = ctx.getExternalFilesDir(null) ?: ctx.filesDir
+            val f = File(dir, "rvc_sidebar.apk")
+            ctx.assets.open("rvc_sidebar.apk").use { input ->
                 f.outputStream().use { output -> input.copyTo(output) }
             }
             f

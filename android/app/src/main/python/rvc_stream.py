@@ -33,7 +33,8 @@ def _logcat(msg):
 
 from rvc_periphery import (mel_dlc, f0_decode, f0_to_coarse, pitch_embedding,
                            f0_uv_interp, hubert_blocks_at, index_mix,
-                           index_mix_ivf, _rms, interp_linear_1d)
+                           index_mix_ivf, _rms, interp_linear_1d,
+                           fcpe_decode, brightness_apply)
 from df3_denoiser import DF3Denoiser
 
 
@@ -53,17 +54,25 @@ def _causal_interp(f0):
 class RVCStream:
     def __init__(self, native_lib_dir, files_dir, uid, profile=False,
                  f0_up_key=0, rms_mix_rate=0.75, index_rate=0.75, protect=0.33,
-                 f0_win=64, future=30, f0_smooth=3, denoise=True, role_dir=None):
+                 f0_win=64, future=30, f0_smooth=3, denoise=True, role_dir=None,
+                 f0_method="rmvpe", brightness=0.0):
         """future: 启动/稳态未来(dec 帧, 默认30=300ms, 覆盖 hubert 块粒度 280ms)。
         f0_smooth: f0_i 轻量滑动平均核宽(>1 启用, 降块边界/暂估跳变去"电"; 1=关)。
         denoise: 输入侧 DeepFilterNet3 降噪(onnxruntime, 48k 直进 → 下采样 16k 给 RVC,
                  压平稳底噪/治"嗡嗡声变声化", 替代旧 TorchGate 谱门控)。
-        role_dir: 角色包解压根目录;None = 全从 files_dir 读(旧行为)。"""
+        role_dir: 角色包解压根目录;None = 全从 files_dir 读(旧行为)。
+        f0_method: 实时 F0 提取器: rmvpe(短窗 64 帧, 音准稳) / fcpe(256 帧窗口, 更快)。
+        brightness: 0..1 高频补偿(UI 0~100 / 100), 跨块连续滤波。
+        """
         import rvc_api
         self._api = rvc_api
         self.p = files_dir
         global _LOG_PATH
         _LOG_PATH = os.path.join(self.p, "rvc_prof.log")  # App 私有目录,卸载随清
+        if f0_method not in ("rmvpe", "fcpe"):
+            raise ValueError("unsupported realtime f0_method: %s" % f0_method)
+        self.f0_method = f0_method
+        self.brightness = float(min(max(brightness, 0.0), 1.0))
         self.gsv = rvc_api.init(native_lib_dir, files_dir, uid, profile, role_dir=role_dir)
         # 输入侧降噪(DF3 onnxruntime: 48k 直进 → 16k 输出, 块级流式 +20ms lookahead)
         self._den = DF3Denoiser(native_lib_dir, files_dir) if denoise else None
@@ -72,6 +81,18 @@ class RVCStream:
         self.F0_POST = 12
         self.F0_PRE = f0_win - self.B - self.F0_POST     # 64 -> 15
         self.f0_win = f0_win
+        self._cent_table = None
+        if f0_method == "fcpe":
+            self._cent_table = np.fromfile(
+                os.path.join(files_dir, "periphery", "cent_table.bin"), np.float32)
+        br = float(brightness)
+        if br > 1.0:
+            br /= 100.0
+        self.brightness = float(min(max(br, 0.0), 1.0))
+        self._bright_state = {"hp": 0.0, "prev_x": None}
+        print("[RVCStream] init f0=%s brightness=%.2f win=%d" %
+              (f0_method, self.brightness, 256 if f0_method == "fcpe" else f0_win),
+              flush=True)
         self.FUTURE = future                              # dec 帧
         self.f0_smooth = f0_smooth
         # 参数
@@ -152,6 +173,7 @@ class RVCStream:
         self._out_total = 0
         self._last_log = 0.0
         self._stage_ms = []
+        self._bright_state = {"hp": 0.0, "prev_x": None}
         self._dump_b = {"pre": np.zeros(0, np.float32),
                         "post": np.zeros(0, np.float32),
                         "out": np.zeros(0, np.float32)}
@@ -240,28 +262,49 @@ class RVCStream:
                 self._dump_b[k] = np.zeros(0, np.float32)
         self._dump_last = now
 
-    # ---------------- f0(每块独立 64 窗, 与整段 cache_f0 一致) ----------------
+    # ---------------- f0(每块独立短窗, 与整段 cache_f0 一致) ----------------
     def _ensure_f0(self, s0):
         need = s0 + self.B + self.F0_POST
         if self.f0.shape[0] >= need:
             return
-        lo = (s0 - self.F0_PRE) * 160
-        hi = (s0 + self.B + self.F0_POST) * 160
-        seg = self.acc[max(0, lo):hi]
-        if len(seg) < hi - max(0, lo):
-            seg = np.pad(seg, (0, (hi - max(0, lo)) - len(seg)))
-        mel_in = mel_dlc(seg, self.mel_basis, n_frames=self.f0_win)   # [1,f0_win,128]
-        self.gsv.init(os.path.join(self.p, "models", "rmvpe_fp32_%d.bin.bin" % self.f0_win),
-                      "rmvpe_fp32_%d" % self.f0_win)
-        o = self._api._execute(self.gsv, {"input": np.ascontiguousarray(mel_in.reshape(-1))})
-        sal = np.asarray(list(o.values())[0]).reshape(self.f0_win, 360)
-        f0w = f0_uv_interp(f0_decode(sal, thred=0.03))
+        win = 256 if self.f0_method == "fcpe" else self.f0_win
+        pre = win - self.B - self.F0_POST             # rm: 64->15; fcpe: 256->207
+        lo = (s0 - pre) * 160
+        hi = need * 160
+        expected = win * 160
+        if lo < 0:
+            seg = self.acc[0:max(0, hi)]
+            seg = np.pad(seg, (-lo, 0))
+        else:
+            seg = self.acc[lo:hi]
+        if len(seg) < expected:
+            seg = np.pad(seg, (0, expected - len(seg)))
+        elif len(seg) > expected:
+            seg = seg[:expected]
+        mel_in = mel_dlc(seg, self.mel_basis, n_frames=win)   # [1,win,128]
+        if self.f0_method == "fcpe":
+            self.gsv.init(os.path.join(self.p, "models", "fcpe_256.bin"), "fcpe_256")
+            o = self._api._execute(self.gsv, {
+                "mel": np.ascontiguousarray(mel_in[0].T.reshape(-1))})
+            latent = np.asarray(list(o.values())[0]).reshape(win, 360)
+            f0w = fcpe_decode(latent, self._cent_table, 0.006)
+        else:
+            self.gsv.init(os.path.join(self.p, "models", "rmvpe_fp32_%d.bin.bin" % self.f0_win),
+                          "rmvpe_fp32_%d" % self.f0_win)
+            o = self._api._execute(self.gsv, {"input": np.ascontiguousarray(mel_in.reshape(-1))})
+            sal = np.asarray(list(o.values())[0]).reshape(win, 360)
+            f0w = f0_decode(sal, thred=0.03)
+        f0w = f0_uv_interp(f0w)
+        cur = f0w[pre:pre + self.B]
+        fut = f0w[pre + self.B:pre + self.B + self.F0_POST]
+        if len(fut) < self.F0_POST:
+            fut = np.pad(fut, (0, self.F0_POST - len(fut)))
         n = need - self.f0.shape[0]
         self.f0 = np.concatenate([self.f0, np.zeros(n, np.float32)])
-        self.f0[s0:s0 + self.B] = f0w[self.F0_PRE:self.F0_PRE + self.B]
+        self.f0[s0:s0 + self.B] = cur
         if s0 + self.B + self.F0_POST <= self.f0.shape[0]:
-            self.f0[s0 + self.B:s0 + self.B + self.F0_POST] = f0w[self.F0_PRE + self.B:]
-        # 标准 uv_interp(对已算 f0, 含 300ms 未来 → 大多数 unvoiced 区已闭合, 与整段一致)
+            self.f0[s0 + self.B:s0 + self.B + self.F0_POST] = fut
+        # 标准 uv_interp(对已算 f0, 含未来 → 大多数 unvoiced 区已闭合, 与整段一致)
         self.f0_i = f0_uv_interp(self.f0)
         if self.f0_smooth > 1 and self.f0_i.shape[0] >= self.f0_smooth:
             k = self.f0_smooth
@@ -465,6 +508,8 @@ class RVCStream:
         if len(self._out_hist) > self.RMS_HIST:
             self._out_hist = self._out_hist[-self.RMS_HIST:]
         self._out_done += len(seg)
+        if self.brightness > 0.0:
+            seg = brightness_apply(seg, self.brightness, self._bright_state)
         return seg.astype(np.float32)
 
     def latency_ms(self):

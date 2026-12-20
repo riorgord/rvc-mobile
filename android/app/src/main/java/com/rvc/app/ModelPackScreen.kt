@@ -93,9 +93,9 @@ fun ModelPackScreen(
                 },
                 modifier = Modifier
                     .padding(horizontal = 12.dp)
-                    .padding(bottom = 8.dp),
+                    .padding(bottom = 8.dp).fillMaxWidth(),
             ) {
-                Text("导入角色包")
+                Text("导入角色包", modifier = Modifier.fillMaxWidth())
             }
         }
         if (importResult != null) {
@@ -103,7 +103,7 @@ fun ModelPackScreen(
                 Card(
                     modifier = Modifier
                         .padding(horizontal = 12.dp)
-                        .padding(bottom = 8.dp),
+                        .padding(bottom = 8.dp).fillMaxWidth(),
                 ) {
                     Text(
                         text = importResult ?: "",
@@ -117,7 +117,7 @@ fun ModelPackScreen(
                 Card(
                     modifier = Modifier
                         .padding(horizontal = 12.dp)
-                        .padding(bottom = 12.dp),
+                        .padding(bottom = 12.dp).fillMaxWidth(),
                 ) {
                     Text(
                         text = "还没有角色,点击上方「导入角色包」导入转化脚本产出的角色",
@@ -132,7 +132,7 @@ fun ModelPackScreen(
                 Card(
                     modifier = Modifier
                         .padding(horizontal = 12.dp)
-                        .padding(bottom = 8.dp),
+                        .padding(bottom = 8.dp).fillMaxWidth(),
                     onClick = { vm.setCurrentRole(role.modelId) },
                 ) {
                     Row(
@@ -162,7 +162,7 @@ fun ModelPackScreen(
             Card(
                 modifier = Modifier
                     .padding(horizontal = 12.dp)
-                    .padding(bottom = 8.dp),
+                    .padding(bottom = 8.dp).fillMaxWidth(),
             ) {
                 val (ready, ver) = sharedStatus
                 Text(
@@ -181,9 +181,12 @@ fun ModelPackScreen(
                 enabled = !downloading,
                 modifier = Modifier
                     .padding(horizontal = 12.dp)
-                    .padding(bottom = 8.dp),
+                    .padding(bottom = 8.dp).fillMaxWidth(),
             ) {
-                Text(if (downloading) "下载中…" else "下载共享件")
+                Text(
+                    if (downloading) "下载中…" else "下载共享件",
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
             Button(
                 onClick = {
@@ -192,9 +195,9 @@ fun ModelPackScreen(
                 enabled = !downloading,
                 modifier = Modifier
                     .padding(horizontal = 12.dp)
-                    .padding(bottom = 12.dp),
+                    .padding(bottom = 12.dp).fillMaxWidth(),
             ) {
-                Text("SAF 导入 shared.zip")
+                Text("SAF 导入 shared.zip", modifier = Modifier.fillMaxWidth())
             }
         }
         if (downloading || downloadState != null) {
@@ -202,7 +205,7 @@ fun ModelPackScreen(
                 Card(
                     modifier = Modifier
                         .padding(horizontal = 12.dp)
-                        .padding(bottom = 12.dp),
+                        .padding(bottom = 12.dp).fillMaxWidth(),
                 ) {
                     Text(
                         text = downloadState ?: "",
@@ -222,7 +225,7 @@ fun ModelPackScreen(
                 Card(
                     modifier = Modifier
                         .padding(horizontal = 12.dp)
-                        .padding(bottom = 12.dp),
+                        .padding(bottom = 12.dp).fillMaxWidth(),
                 ) {
                     Text(
                         text = sharedImportResult ?: "",
@@ -258,7 +261,7 @@ fun ModelPackScreen(
                 Card(
                     modifier = Modifier
                         .padding(horizontal = 12.dp)
-                        .padding(bottom = 12.dp),
+                        .padding(bottom = 12.dp).fillMaxWidth(),
                 ) {
                     Text(
                         text = "正在拉取在线角色库…",
@@ -270,7 +273,7 @@ fun ModelPackScreen(
                 Card(
                     modifier = Modifier
                         .padding(horizontal = 12.dp)
-                        .padding(bottom = 12.dp),
+                        .padding(bottom = 12.dp).fillMaxWidth(),
                 ) {
                     Text(
                         text = "加载失败:$catalogError",
@@ -282,7 +285,7 @@ fun ModelPackScreen(
                 Card(
                     modifier = Modifier
                         .padding(horizontal = 12.dp)
-                        .padding(bottom = 12.dp),
+                        .padding(bottom = 12.dp).fillMaxWidth(),
                 ) {
                     Text(
                         text = "在线角色库为空(暂无授权角色)\n发布进 catalog.roles 或获得授权后自动出现",
@@ -297,7 +300,7 @@ fun ModelPackScreen(
                         Card(
                             modifier = Modifier
                                 .padding(horizontal = 12.dp)
-                                .padding(bottom = 8.dp),
+                                .padding(bottom = 8.dp).fillMaxWidth(),
                         ) {
                             Text(
                                 text = "${r.name}\n${r.id} · ${r.license ?: "无许可"}"
@@ -313,7 +316,7 @@ fun ModelPackScreen(
                         Card(
                             modifier = Modifier
                                 .padding(horizontal = 12.dp)
-                                .padding(bottom = 8.dp),
+                                .padding(bottom = 8.dp).fillMaxWidth(),
                             onClick = { vm.downloadOnlineRole(role, file) },
                         ) {
                             Text(

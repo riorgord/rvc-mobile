@@ -1,7 +1,9 @@
 {
   "graphs": [
     {
-      "graph_names": ["dec_short_T61"],
+      "graph_names": [
+        "dec_short_T61"
+      ],
       "O": 3,
       "vtcm_mb": 8,
       "hvx_threads": 4
@@ -9,10 +11,14 @@
   ],
   "devices": [
     {
-      "soc_id": 42,
+      "soc_id": 36,
       "dsp_arch": "v69",
       "pd_session": "unsigned",
-      "cores": [ { "perf_profile": "burst" } ]
+      "cores": [
+        {
+          "perf_profile": "burst"
+        }
+      ]
     }
   ]
 }

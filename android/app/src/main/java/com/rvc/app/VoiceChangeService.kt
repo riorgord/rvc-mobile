@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -48,6 +49,10 @@ class VoiceChangeService : Service() {
         const val EXTRA_ROLE = "vc_role"
         const val EXTRA_F0 = "vc_f0"
         const val EXTRA_BRIGHTNESS = "vc_brightness"
+        private const val TARGET_WATCH_INTERVAL_MS = 500L
+        private const val USAGE_GRANT_RETRY_MS = 5_000L
+
+        @Volatile private var instance: VoiceChangeService? = null
 
         private val _active = MutableStateFlow(false)
         val active: StateFlow<Boolean> = _active.asStateFlow()
@@ -57,6 +62,10 @@ class VoiceChangeService : Service() {
 
         /** HookRvcBridge TCP 连接状态（供 UI/诊断观察）。 */
         val connected: StateFlow<Boolean> = HookRvcBridge.connectedFlow
+
+        /** 当前生效目标显示名：应用名优先，取不到回退包名；不暴露 UID。 */
+        private val _activeTargetLabel = MutableStateFlow<String?>(null)
+        val activeTargetLabel: StateFlow<String?> = _activeTargetLabel.asStateFlow()
 
         @Volatile private var engineRef: VoiceChangeRvcEngine? = null
         @Volatile private var retiredEngine: VoiceChangeRvcEngine? = null
@@ -110,15 +119,48 @@ class VoiceChangeService : Service() {
         fun clearLastError() {
             _lastError.value = null
         }
+
+        /** 目标名单变更（ViewModel 保存后调用）：主线程即时重算当前目标，不重启引擎。 */
+        fun onTargetsChanged() {
+            val svc = instance ?: return
+            svc.targetHandler.post { svc.applyTargetSelection() }
+        }
     }
 
     @Volatile private var engine: VoiceChangeRvcEngine? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val targetHandler = Handler(Looper.getMainLooper())
+    private var foregroundTracker = ForegroundAppWatcher.Tracker()
+    private var activeRoute = VoiceChangeHook.ROUTE_YOUME
+    private var currentTarget: VoiceChangeHook.Target? = null
+    @Volatile private var lastUsageGrantAttemptMs = 0L
+    private val targetWatchTick = object : Runnable {
+        override fun run() {
+            if (!_active.value) return
+            pollTargetSwitch()
+            targetHandler.postDelayed(this, TARGET_WATCH_INTERVAL_MS)
+        }
+    }
+
+    /** 更新当前生效目标显示状态；切换成功时同步刷新常驻通知。 */
+    private fun publishActiveTarget(target: VoiceChangeHook.Target?, updateNotification: Boolean) {
+        currentTarget = target
+        _activeTargetLabel.value = target?.let { targetAppLabel(this, it) }
+        if (updateNotification && _active.value) {
+            val nm = getSystemService(NotificationManager::class.java) ?: return
+            try {
+                nm.notify(NOTIFICATION_ID, buildNotification(activeRoute, _activeTargetLabel.value))
+            } catch (t: Throwable) {
+                Log.w(TAG, "update notification failed: ${t.javaClass.simpleName}: ${t.message}")
+            }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         createChannels()
     }
 
@@ -132,6 +174,9 @@ class VoiceChangeService : Service() {
         when (intent.action) {
             ACTION_STOP -> {
                 Log.i(TAG, "stop requested via intent")
+                targetHandler.removeCallbacks(targetWatchTick)
+                currentTarget = null
+                _activeTargetLabel.value = null
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 _active.value = false
                 activeRoleId = null
@@ -141,6 +186,10 @@ class VoiceChangeService : Service() {
             }
             else -> {
                 val route = VoiceChangeHook.normalizeRoute(intent.getStringExtra(EXTRA_ROUTE))
+                activeRoute = route
+                targetHandler.removeCallbacks(targetWatchTick)
+                currentTarget = null
+                _activeTargetLabel.value = null
                 val notif = buildNotification(route)
                 if (Build.VERSION.SDK_INT >= 34) {
                     startForeground(
@@ -169,6 +218,16 @@ class VoiceChangeService : Service() {
                 val pProt = intent.getFloatExtra(EXTRA_PROT, 0.4f)
                 // 角色:显式传入优先,缺省沿用 App 当前选中;预写 prefs 供引擎读取。
                 val prefs = getSharedPreferences("rvc_prefs", MODE_PRIVATE)
+                val curParams = RvcParamsStore.load(prefs)
+                val pF0 = (intent.getStringExtra(EXTRA_F0) ?: curParams.f0)
+                    .let { if (it in setOf("fcpe", "rmvpe")) it else "fcpe" }
+                val pBrightness = (
+                    if (intent.hasExtra(EXTRA_BRIGHTNESS)) {
+                        intent.getIntExtra(EXTRA_BRIGHTNESS, curParams.brightness)
+                    } else {
+                        curParams.brightness
+                    }
+                    ).coerceIn(0, 100)
                 val requestedRole = intent.getStringExtra(EXTRA_ROLE)?.trim().orEmpty()
                 val resolvedRole = when {
                     requestedRole.isNotEmpty() && RoleManager.roleDirFor(filesDir, requestedRole) != null -> {
@@ -179,15 +238,15 @@ class VoiceChangeService : Service() {
                 }
                 activeRoleId = resolvedRole
                 if (intent.hasExtra(EXTRA_F0) || intent.hasExtra(EXTRA_BRIGHTNESS)) {
-                    val cur = RvcParamsStore.load(prefs)
-                    val savedParams = RvcParamsStore.save(prefs, cur.copy(
+                    val savedParams = RvcParamsStore.save(prefs, curParams.copy(
                         key = pKey, rms = pRms, idx = pIdx, prot = pProt,
-                        f0 = intent.getStringExtra(EXTRA_F0) ?: cur.f0,
-                        brightness = intent.getIntExtra(EXTRA_BRIGHTNESS, cur.brightness),
+                        f0 = pF0, brightness = pBrightness,
                     ))
                     RvcParamsBus.notifyChanged(savedParams)
                 }
-                val eng = VoiceChangeRvcEngine(this, pKey, pRms, pIdx, pProt)
+                val eng = VoiceChangeRvcEngine(
+                    this, pKey, pRms, pIdx, pProt, pF0, pBrightness,
+                )
                 // m3:0 致命失败回调：处理线程 → 主线程；handle 内按 engineRef 身份忽略过期回调。
                 eng.onFatalError = { msg ->
                     mainHandler.post { handleEngineFatalError(eng, msg) }
@@ -196,9 +255,10 @@ class VoiceChangeService : Service() {
                 engineRef = eng
                 eng.start()
                 HookRvcBridge.start(eng)
-                val target = VoiceChangeHook.loadTarget(this)
+                val target = chooseInitialTarget()
                 Log.i(TAG, "target uid=${target.uid} pkg=${target.packageName} route=$route " +
-                        "params=($pKey,$pRms,$pIdx,$pProt) bridge=${HookRvcBridge.stateSnapshot()}")
+                        "params=($pKey,$pRms,$pIdx,$pProt) f0=$pF0 brightness=$pBrightness " +
+                        "bridge=${HookRvcBridge.stateSnapshot()}")
                 // m2:3 互斥：无论当前是哪种通路，先清掉旧触发参数（YouMe magic + 旧 switch），
                 // 再只下发本次选择的通路；避免 App/服务异常退出残留的另一通路同时生效。
                 val preClear = VoiceChangeHook.clear(this)
@@ -216,19 +276,126 @@ class VoiceChangeService : Service() {
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     _active.value = false
                     activeRoleId = null
+                    currentTarget = null
+                    _activeTargetLabel.value = null
                     RvcSidebarCache.writeAsync(this)
                     stopSelf()
                     return START_NOT_STICKY
                 }
                 Log.i(TAG, "trigger ok route=$route role=$resolvedRole params=${trigger.params}")
+                publishActiveTarget(target, updateNotification = true)
+                startTargetWatch()
                 RvcSidebarCache.writeAsync(this)
             }
         }
         return START_STICKY
     }
 
+    /** 服务启动时的初始目标：优先当前前台且已选中的 App，否则旧单目标/名单第一项，空名单回退自身。 */
+    private fun chooseInitialTarget(): VoiceChangeHook.Target {
+        val targets = VoiceChangeHook.loadSavedTargets(this)
+        if (targets.isEmpty()) return VoiceChangeHook.selfTarget(this)
+        if (ForegroundAppWatcher.hasUsageAccess(this)) {
+            val fg = foregroundTracker.poll(this)
+            val hit = targets.firstOrNull { it.packageName == fg }
+            if (hit != null) return hit
+        }
+        val legacy = VoiceChangeHook.loadSavedTarget(this)
+        return legacy?.let { l ->
+            targets.firstOrNull { it.packageName == l.packageName }
+        } ?: targets.first()
+    }
+
+    private fun startTargetWatch() {
+        targetHandler.removeCallbacks(targetWatchTick)
+        foregroundTracker = ForegroundAppWatcher.Tracker()
+        lastUsageGrantAttemptMs = 0L
+        maybeGrantUsageAccess()
+        targetHandler.postDelayed(targetWatchTick, TARGET_WATCH_INTERVAL_MS)
+    }
+
+    private fun maybeGrantUsageAccess() {
+        if (ForegroundAppWatcher.hasUsageAccess(this)) return
+        val now = SystemClock.elapsedRealtime()
+        if (lastUsageGrantAttemptMs != 0L &&
+            now - lastUsageGrantAttemptMs < USAGE_GRANT_RETRY_MS
+        ) {
+            return
+        }
+        lastUsageGrantAttemptMs = now
+        Thread({
+            val ok = ForegroundAppWatcher.ensureUsageAccess(applicationContext)
+            Log.i(TAG, "usage access ensure ok=$ok")
+        }, "rvc-usage-grant").start()
+    }
+
+    /** 500ms 轮询：前台切进名单内 App 时切换目标 UID；非名单 App 保持当前目标。 */
+    private fun pollTargetSwitch() {
+        if (!_active.value) return
+        val targets = VoiceChangeHook.loadSavedTargets(this)
+        if (targets.isEmpty()) {
+            val self = VoiceChangeHook.selfTarget(this)
+            if (!sameTarget(self, currentTarget)) switchTarget(self)
+            return
+        }
+        if (!ForegroundAppWatcher.hasUsageAccess(this)) {
+            maybeGrantUsageAccess()
+            return
+        }
+        val fg = foregroundTracker.poll(this) ?: return
+        val match = targets.firstOrNull { it.packageName == fg } ?: return
+        if (!sameTarget(match, currentTarget)) switchTarget(match)
+    }
+
+    /** 名单变更时立即重算（优先前台命中项，其次保留仍在名单内的当前项，否则第一项 / 自身）。 */
+    private fun applyTargetSelection() {
+        if (!_active.value) return
+        val targets = VoiceChangeHook.loadSavedTargets(this)
+        if (targets.isEmpty()) {
+            val self = VoiceChangeHook.selfTarget(this)
+            if (!sameTarget(self, currentTarget)) switchTarget(self)
+            return
+        }
+        if (ForegroundAppWatcher.hasUsageAccess(this)) {
+            val fg = foregroundTracker.poll(this)
+            val hit = targets.firstOrNull { it.packageName == fg }
+            if (hit != null) {
+                if (!sameTarget(hit, currentTarget)) switchTarget(hit)
+                return
+            }
+        }
+        val cur = currentTarget
+        val keep = cur?.let { c -> targets.firstOrNull { it.packageName == c.packageName } }
+        val desired = keep ?: targets.first()
+        if (!sameTarget(desired, currentTarget)) switchTarget(desired)
+    }
+
+    private fun sameTarget(a: VoiceChangeHook.Target?, b: VoiceChangeHook.Target?): Boolean =
+        a != null && b != null && a.uid == b.uid && a.packageName == b.packageName
+
+    private fun switchTarget(target: VoiceChangeHook.Target) {
+        if (sameTarget(target, currentTarget)) return
+        val route = activeRoute
+        val res = VoiceChangeHook.enableRoute(this, target, route)
+        if (res.ok) {
+            publishActiveTarget(target, updateNotification = true)
+            Log.i(TAG, "target switched uid=${target.uid} pkg=${target.packageName} route=$route label=${_activeTargetLabel.value}")
+            RvcSidebarCache.writeAsync(this)
+        } else {
+            Log.e(
+                TAG,
+                "target switch failed uid=${target.uid} pkg=${target.packageName} " +
+                    "err=${res.error ?: "unknown"}",
+            )
+        }
+    }
+
     override fun onDestroy() {
         Log.i(TAG, "destroying: stop bridge + engine + clear trigger params")
+        targetHandler.removeCallbacks(targetWatchTick)
+        currentTarget = null
+        _activeTargetLabel.value = null
+        if (instance === this) instance = null
         HookRvcBridge.stop()
         val eng = engine
         engine = null
@@ -263,6 +430,8 @@ class VoiceChangeService : Service() {
         _lastError.value = "变声引擎失效，已自动停止并回退原声：$reason"
         _active.value = false
         activeRoleId = null
+        currentTarget = null
+        _activeTargetLabel.value = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         RvcSidebarCache.writeAsync(this)
         postEngineFailureNotification(reason)
@@ -333,7 +502,7 @@ class VoiceChangeService : Service() {
         }
     }
 
-    private fun buildNotification(route: String): Notification {
+    private fun buildNotification(route: String, targetLabel: String? = null): Notification {
         val open = PendingIntent.getActivity(
             this, 0,
             Intent(this, RvcComposeActivity::class.java).apply {
@@ -346,10 +515,13 @@ class VoiceChangeService : Service() {
             Intent(this, VoiceChangeService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val targetText = targetLabel?.takeIf { it.isNotBlank() } ?: "准备中…"
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle("RVC 变声服务运行中")
-            .setContentText("替换原版变声线路（${VoiceChangeHook.routeLabel(route)}）· 点击通知可返回 App")
+            .setContentText(
+                "当前生效：$targetText · ${VoiceChangeHook.routeLabel(route)} · 点击返回 App",
+            )
             .setContentIntent(open)
             .addAction(
                 Notification.Action.Builder(

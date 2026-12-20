@@ -370,19 +370,33 @@ def istft_numpy(mag, phase, istft_filter, istft_hop, length=None):
     out_len = T_hop * istft_hop if length is None else length
     y_out = out[:, pad * istft_hop: pad * istft_hop + out_len]
     return y_out[:, None, :].astype(np.float32)  # [B, 1, T_audio]
-def brightness_apply(x, amount=0.0):
+def brightness_apply(x, amount=0.0, state=None):
     """亮度/高频补偿: amount 0..1 (UI slider 0~100 -> /100)。
     y = x + 0.5*amount*highpass(x); 一阶高通(alpha=0.85, ~2.4kHz@40k 拐点)。
     默认 0 完全不变(泛用安全); 上限约 +3.5dB 高频增强, 不动低频。
+    state: 可选跨块滤波状态 dict(hp, prev_x)；实时流式必须传入以保持块边界连续。
     """
     if amount <= 0:
         return np.asarray(x, np.float32)
     alpha = np.float32(0.85)
     x = np.asarray(x, np.float32)
     hp = np.empty_like(x)
-    prev = np.float32(0.0)
-    hp[0] = np.float32(0.0)
-    for i in range(1, x.size):
-        prev = alpha * (prev + x[i] - x[i - 1])
+    if x.size == 0:
+        return x
+    if state is not None and state.get("prev_x") is not None:
+        prev = np.float32(state.get("hp", 0.0))
+        prev_x = np.float32(state["prev_x"])
+        start = 0
+    else:
+        prev = np.float32(0.0)
+        prev_x = np.float32(x[0])
+        hp[0] = np.float32(0.0)
+        start = 1
+    for i in range(start, x.size):
+        prev = alpha * (prev + x[i] - prev_x)
         hp[i] = prev
+        prev_x = x[i]
+    if state is not None:
+        state["hp"] = prev
+        state["prev_x"] = prev_x
     return x + np.float32(0.5 * amount) * hp

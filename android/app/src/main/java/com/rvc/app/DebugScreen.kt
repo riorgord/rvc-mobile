@@ -1,5 +1,6 @@
 package com.rvc.app
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,6 +24,7 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * P2.7:调试页(全屏独立页,叠在三 tab 之上)。
@@ -38,6 +40,7 @@ fun DebugScreen(
 ) {
     val latencyMs by vm.latencyMs.collectAsState()
     val logLines by vm.logLines.collectAsState()
+    val f0Test by vm.debugTestF0.collectAsState()
 
     LaunchedEffect(Unit) {
         vm.refreshLatency()
@@ -74,6 +77,41 @@ fun DebugScreen(
                         text = "参数在首页「变声」调整(测试动作读取当前参数)",
                         modifier = Modifier.padding(16.dp),
                     )
+                }
+            }
+
+            // ---- 调试专用 F0（gf_ref 藏在这里）----
+            item(key = "debug-f0") {
+                Card(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 8.dp)
+                        .fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(text = "调试 F0 提取器（仅 iSTFT 测试）：${f0Label(f0Test)}")
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            listOf(
+                                "fcpe" to "FCPE",
+                                "rmvpe" to "RMVPE",
+                                "gf_ref" to "gf_ref",
+                            ).forEach { (m, label) ->
+                                TextButton(
+                                    text = label + if (m == f0Test) " ✓" else "",
+                                    onClick = {
+                                        vm.setDebugTestF0(m)
+                                        vm.ensureF0(m)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                        Text(
+                            text = "gf_ref 直接使用参考输入验证链路，不是日常变声模式",
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
                 }
             }
 

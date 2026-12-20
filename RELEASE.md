@@ -1,20 +1,20 @@
 # RELEASE 发布检查清单(RVC Mobile)
 
 > 本文档是**发布前逐项核对清单**(C 类),不是使用说明(见 README.md)。
-> 状态:0.1.3a(开发中,未正式发布)
-> 2026-12-19 更新:K50U 上「完全卸载/恢复原版」验证 PASS(见 `../UNINSTALL_TEST_RESULTS.md`),LSP 侧栏注入与 5 项附加题已真机验收;正式发布仍等待 K80P / HyperOS 3.0.3 + KernelSU 交叉验证。
+> 状态:1.0.0-rc1(RC1,功能冻结,待发布)
+> 2026-12-20 更新:RC1 版本号三件套已同步;K50U 上「完全卸载/恢复原版」验证 PASS,LSP 侧栏注入与侧栏去头像已真机验收;正式发布仍等待 K80P / HyperOS 3.0.3 + KernelSU 交叉验证。
 
 ## 1. 版本与构建
 
 - [ ] `android/app/build.gradle.kts`:versionCode / versionName 与本次发布一致
-  - 当前:versionCode 8,versionName 0.1.3a
-  - 规则:versionCode 单调递增;versionName 语义化 + 后缀(a=开发/b=测试/空=正式)
+  - 当前:versionCode 9,versionName 1.0.0-rc1
+  - 规则:versionCode 单调递增;versionName 为标准 RC 形式 `1.0.0-rcN`;组件归属版本 `1.0.0-rcN-<组件自身版本>`（侧栏 `1.0.0-rc1-0.1.1`、hook `1.0.0-rc1-v0.3-bridge-m1`）
 - [x] 设置页「关于」显示的版本号从 PackageManager 动态读取（不再硬编码，随 build.gradle 变化）
 - [ ] `gradlew :app:assembleRelease` 构建通过(签名见下)
 
 ## 2. 签名
 
-- [ ] release keystore:`rvc-release.keystore`(仓库外,`D:\AI\claw_repair\rvc-release.keystore`)
+- [ ] release keystore:位于仓库外,由 `android/keystore.properties` 指向(不入库)
 - [ ] `android/keystore.properties` 存在且被 gitignore(不入库)
 - [ ] 签名后 `apksigner verify --print-certs` 确认
 - [ ] 升级安装(旧版本 → 新版本)签名一致,能覆盖安装
@@ -29,7 +29,7 @@
   - [ ] Qualcomm QNN SDK 组件(QTI AI Stack License,对象码随应用分发条款)✅ 既有条目
   - [ ] **不打包**任何设备镜像提取的 vendor 库
 - [ ] **模型授权红线**(不得进仓库/catalog):
-  - [ ] RVC 预训练底模(lj1995/VoiceConversionWebUI,仅研究用)→ 需自训底模才可二次分发(见记忆 rvc-mobile-compose-ui.md)
+  - [ ] RVC 预训练底模(lj1995/VoiceConversionWebUI,仅研究用)→ 需自训底模才可二次分发
   - [ ] 游戏厂音源 / CC-BY-NC / 未授权音源一律不收录
 - [ ] 仓库无敏感信息:keystore.properties / 签名文件 / 个人路径(检查 git 历史)
 
@@ -41,6 +41,7 @@
 | shared.zip | `model-builder/build_shared.py` | 在线库下载 + SAF 导入;含 LICENSES/ |
 | 角色包(zip) | `model-builder/build_role.py` | 转化脚本产出,本地导入 |
 | 变声注入模块(voicechange_hook_replacer.zip) | APK assets 内置（源 `research/rvc/voicechange-hook/`） | Magisk/KernelSU 安装；替换小米变声库 + relay |
+| 侧栏模块(rvc_sidebar.apk) | APK assets 内置（源 `research/rvc/sidebar_lsposed/` release） | `com.rvc.sidebar`；设置页「安装 / 更新侧栏模块」root 一键安装；LSPosed 启用与作用域需手动 |
 | catalog.json | 手动维护 | 在线索引;`devices` 表按 SoC 过滤 |
 
 ## 5. 发布前功能回归(真机 K50U)
@@ -61,8 +62,10 @@
 - [ ] 主题：跟随系统明暗切换
 - [ ] 后台/熄屏：前台服务 + 常驻通知；锁屏/切微信通话不中断（需手机解锁验证 + 省电策略「无限制」+ 允许自启动 + 不从最近任务划掉）
 - [ ] 旧 HAL 退役回归：确认无旧 HAL 开关/端口 24681/`rvc_module.zip` 依赖；安装包内不再包含旧模块资产
-- [x] LSP 侧边栏注入（m3:2）：`sidebar_lsposed` 已在 K50U 真机运行，5 项附加题真机验收通过（2026-12-19）
-- [ ] 正式打包（m2:5）前仍需：K80P / HyperOS 3.0.3 + KernelSU 交叉验证（m3:4）、版本号同步与签名升级安装
+- [x] LSP 侧边栏注入：`sidebar_lsposed` 已在 K50U 真机运行，5 项附加题及侧栏去首字头像真机验收通过（2026-12-19/20）
+- [x] 版本三件套：App `1.0.0-rc1`(9) / 侧栏 `1.0.0-rc1-0.1.1`(3) / hook `1.0.0-rc1-v0.3-bridge-m1`(5)（2026-12-20）
+- [x] F0 快速/标准切换与亮度参数接通实时链路；目标应用切换后首页与通知显示生效应用名
+- [ ] 正式发布前仍需：K80P / HyperOS 3.0.3 + KernelSU 交叉验证、签名覆盖安装确认
 
 ## 6. 已知限制（发布说明中声明）
 
@@ -70,9 +73,9 @@
 - 旧 HAL 机架（`audio.primary.*.so` 虚拟 HAL / `rvc_module.zip`）已退役并归档，不再描述为可用方案
 - HTP V69：fp16 卷积全灭（htp-fp16-conv-broken），模型用 fp32
 - 熄屏降频 ~4.5x，长任务建议亮屏
-- 变调 key 是半音单位；f0 提取器 fcpe/rmvpe/gf_ref 切换后需重启变声
+- 变调 key 是半音单位；f0 提取器 fcpe/rmvpe 切换后需重启变声（gf_ref 仅保留在调试页）
 - 预热门控/短录音静音为既有行为；SIGSTOP→SIGCONT 恢复期静音问题后置；MIUI 强行停止应用后不能自动重启
 - 系统设置直接卸载 App 不会触发清理：必须先走 App 内「完全卸载 / 恢复原版变声」，重启后再卸载 RVC Mobile；或按 README 手动清理
 - 彻底卸载清理需要 root 授权；侧栏模块自动卸载失败时需到系统设置手动卸载 `com.rvc.sidebar`
-- 完全卸载清理/重启回原版已在 K50U 真机验证通过（2026-12-19，见 `../UNINSTALL_TEST_RESULTS.md`；清理期间曾出现 root 管理器 Magisk「面具」ANR，清理本身完成，重启后正常，后续可评估缓存写入/批量 su 优化）
-- K80 KernelSU 交叉验证尚未完成，正式发布需等待（版本号暂保持 0.1.3a 开发态）
+- 完全卸载清理/重启回原版已在 K50U 真机验证通过（2026-12-19；清理期间曾出现 root 管理器 Magisk「面具」ANR，清理本身完成，重启后正常，后续可评估缓存写入/批量 su 优化）
+- K80 KernelSU 交叉验证尚未完成，正式发布需等待（当前版本号 `1.0.0-rc1`）

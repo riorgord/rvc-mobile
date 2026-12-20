@@ -1110,7 +1110,8 @@ _STREAM_IO_LOCK = threading.RLock()
 
 def _new_stream(native_lib_dir, files_dir, uid, profile,
                 f0_up_key, rms_mix_rate, index_rate, protect,
-                f0_win, future, role_dir, dsp_soc):
+                f0_win, future, role_dir, dsp_soc,
+                f0_method="rmvpe", brightness=0.0):
     """构造 RVCStream(调用方持锁)。角色切换时先 evict 同名角色图槽再加载。"""
     if dsp_soc:
         os.environ["GSV_DSP_SOC"] = dsp_soc
@@ -1128,7 +1129,8 @@ def _new_stream(native_lib_dir, files_dir, uid, profile,
     st = RVCStream(native_lib_dir, files_dir, uid, profile=profile,
                    f0_up_key=f0_up_key, rms_mix_rate=rms_mix_rate,
                    index_rate=index_rate, protect=protect,
-                   f0_win=f0_win, future=future, role_dir=role_dir)
+                   f0_win=f0_win, future=future, role_dir=role_dir,
+                   f0_method=f0_method, brightness=brightness)
     _STATE["loaded_role_dir"] = role_dir
     return st
 
@@ -1150,17 +1152,21 @@ def _push_stream(stream, dbg, audio_bytes):
 
 def stream_create(native_lib_dir, files_dir, uid, profile=False,
                   f0_up_key=0, rms_mix_rate=0.75, index_rate=0.75, protect=0.33,
-                  f0_win=64, future=30, role_dir=None, dsp_soc=None):
+                  f0_win=64, future=30, role_dir=None, dsp_soc=None,
+                  f0_method="rmvpe", brightness=0.0):
     """创建/重建 RVCStream 全局单例(真流式状态机)。参数变化时重建。
     role_dir: 角色包解压根目录;None = 全从 files_dir 读(旧行为)。
     dsp_soc: 本机 SoC(如 sm8750),libgsv 据此选 V79 Stub。
+    f0_method: rmvpe(短窗 64 帧) / fcpe(256 帧窗口); 默认 rmvpe。
+    brightness: 0..1 高频补偿(0 不变)。
     角色切换:同名图槽(z_producer/dec_short_T61)先 remove,强制加载新 bin。"""
     global _STREAM, _DBG
     with _STREAM_IO_LOCK:
         _DBG = {"in_peak": 0.0, "in_clip": 0, "out_peak": 0.0, "out_clip": 0}
         _STREAM = _new_stream(native_lib_dir, files_dir, uid, profile,
                               f0_up_key, rms_mix_rate, index_rate, protect,
-                              f0_win, future, role_dir, dsp_soc)
+                              f0_win, future, role_dir, dsp_soc,
+                              f0_method, brightness)
         return True
 
 
@@ -1251,7 +1257,8 @@ def audition_process(native_lib_dir, files_dir, uid, audio_48k_bytes, profile=Fa
     st = RVCStream(native_lib_dir, files_dir, uid, profile=profile,
                    f0_up_key=f0_up_key, rms_mix_rate=rms_mix_rate,
                    index_rate=index_rate, protect=protect,
-                   f0_win=64, future=12, denoise=True, role_dir=role_dir)
+                   f0_win=64, future=12, denoise=True, role_dir=role_dir,
+                   f0_method=f0_method, brightness=brightness)
     _STATE["loaded_role_dir"] = role_dir
     st.clear_state()
     x = np.frombuffer(bytes(audio_48k_bytes), np.float32)

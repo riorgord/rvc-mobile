@@ -33,6 +33,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * P2.7:变声首页(默认 tab)。
@@ -50,8 +51,10 @@ fun HomeScreen(
     val vcServiceActive by vm.vcServiceActive.collectAsState()
     val vcServiceConnected by vm.vcServiceConnected.collectAsState()
     val vcServiceError by vm.vcServiceError.collectAsState()
+    val activeTargetLabel by vm.vcActiveTargetLabel.collectAsState()
     val vcRoute by vm.vcRoute.collectAsState()
     val vcRouteLegacy = vcRoute == VoiceChangeHook.ROUTE_LEGACY
+    val targetApps by vm.targetApps.collectAsState()
     val roles by vm.roles.collectAsState()
     val currentRoleId by vm.currentRoleId.collectAsState()
     val notice by vm.notice.collectAsState()
@@ -66,6 +69,7 @@ fun HomeScreen(
     val brightness by vm.debugBrightness.collectAsState()
 
     var showF0Dialog by remember { mutableStateOf(false) }
+    var showTargetPicker by remember { mutableStateOf(false) }
     var manageRole by remember { mutableStateOf<RoleInfo?>(null) }
 
     val context = LocalContext.current
@@ -89,7 +93,7 @@ fun HomeScreen(
             Card(
                 modifier = Modifier
                     .padding(horizontal = 12.dp)
-                    .padding(bottom = 8.dp),
+                    .padding(bottom = 8.dp).fillMaxWidth(),
                 onClick = { vm.setVcServiceActive(!vcServiceActive) },
             ) {
                 Row(
@@ -112,6 +116,12 @@ fun HomeScreen(
                             },
                             modifier = Modifier.padding(top = 4.dp),
                         )
+                        if (vcServiceActive) {
+                            Text(
+                                text = "当前生效：${activeTargetLabel ?: "准备中…"}",
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
                     }
                     Switch(
                         checked = vcServiceActive,
@@ -126,7 +136,7 @@ fun HomeScreen(
             Card(
                 modifier = Modifier
                     .padding(horizontal = 12.dp)
-                    .padding(bottom = 8.dp),
+                    .padding(bottom = 8.dp).fillMaxWidth(),
                 onClick = {
                     vm.setVcRoute(
                         if (vcRouteLegacy) VoiceChangeHook.ROUTE_YOUME
@@ -167,13 +177,57 @@ fun HomeScreen(
             }
         }
 
+        // ---- 变声目标 App（多选名单，从设置页挪到首页 ABI 卡片正下方）----
+        item(key = "target-apps") {
+            val summary = remember(targetApps) {
+                if (targetApps.isEmpty()) {
+                    "点击选择要变声的 App；支持多选与小米游戏空间同步"
+                } else {
+                    val labels = targetApps.take(3).joinToString("、") {
+                        targetAppLabel(context, it)
+                    }
+                    val head = if (targetApps.size > 3) {
+                        "$labels 等 ${targetApps.size} 个"
+                    } else {
+                        labels
+                    }
+                    if (targetApps.size > 1) {
+                        "$head\n前台自动切换，同一时刻单 UID 生效；点击管理"
+                    } else {
+                        "$head\n点击管理名单"
+                    }
+                }
+            }
+            Card(
+                modifier = Modifier
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 8.dp).fillMaxWidth(),
+                onClick = { showTargetPicker = true },
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                ) {
+                    Text(
+                        text = if (targetApps.isEmpty()) "变声目标 App · 未选择"
+                        else "变声目标 App · 已选 ${targetApps.size} 个",
+                    )
+                    Text(
+                        text = summary,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+            }
+        }
+
         // ---- 一次性提示 ----
         if (notice != null) {
             item(key = "notice") {
                 Card(
                     modifier = Modifier
                         .padding(horizontal = 12.dp)
-                        .padding(bottom = 8.dp),
+                        .padding(bottom = 8.dp).fillMaxWidth(),
                 ) {
                     Text(
                         text = notice ?: "",
@@ -192,7 +246,7 @@ fun HomeScreen(
                 Card(
                     modifier = Modifier
                         .padding(horizontal = 12.dp)
-                        .padding(bottom = 12.dp),
+                        .padding(bottom = 12.dp).fillMaxWidth(),
                 ) {
                     Text(
                         text = "还没有角色 → 去「模型包」tab 导入",
@@ -207,7 +261,7 @@ fun HomeScreen(
                 Card(
                     modifier = Modifier
                         .padding(horizontal = 12.dp)
-                        .padding(bottom = 8.dp),
+                        .padding(bottom = 8.dp).fillMaxWidth(),
                     onClick = { vm.setCurrentRole(role.modelId) },
                 ) {
                     Row(
@@ -231,33 +285,72 @@ fun HomeScreen(
 
         // ---- 参数面板 ----
         item(key = "param-title") {
-            SmallTitle(text = "参数(下次开启变声时生效)")
+            SmallTitle(text = "变声参数（修改后需重新开启实时变声）")
         }
 
         item(key = "param-key") {
-            ParamRow(label = "key 变调(半音)", value = key, onChange = { vm.setDebugKey(it) })
+            ParamRow(
+                label = "变调（半音）",
+                hint = "key · -12~12 半音；每 +12 升一个八度，0 为原调",
+                value = key,
+                onChange = { vm.setDebugKey(it) },
+            )
         }
         item(key = "param-rms") {
-            ParamRow(label = "rms_mix_rate", value = rms, onChange = { vm.setDebugRms(it) })
+            ParamRow(
+                label = "响度混合",
+                hint = "rms_mix_rate · 0~1；越小越跟随原声音量，越大越保留模型响度",
+                value = rms,
+                onChange = { vm.setDebugRms(it) },
+            )
         }
         item(key = "param-idx") {
-            ParamRow(label = "index_rate", value = idx, onChange = { vm.setDebugIdx(it) })
+            ParamRow(
+                label = "音色索引",
+                hint = "index_rate · 0~1；越高越贴近角色音色，越低越保留模型/原声味道",
+                value = idx,
+                onChange = { vm.setDebugIdx(it) },
+            )
         }
         item(key = "param-prot") {
-            ParamRow(label = "protect 0-0.5", value = prot, onChange = { vm.setDebugProt(it) })
+            ParamRow(
+                label = "清辅音保护",
+                hint = "protect · 0~0.5；越小越保护清辅音/呼吸，0.5 关闭保护",
+                value = prot,
+                onChange = { vm.setDebugProt(it) },
+            )
         }
 
         item(key = "param-f0") {
             Card(
                 modifier = Modifier
                     .padding(horizontal = 12.dp)
-                    .padding(bottom = 8.dp),
+                    .padding(bottom = 8.dp).fillMaxWidth(),
                 onClick = { showF0Dialog = true },
             ) {
-                Text(
-                    text = "F0 提取器: $f0(点击选择)",
-                    modifier = Modifier.padding(16.dp),
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(text = "音高检测（F0）", modifier = Modifier.weight(1f))
+                        Text(
+                            text = f0Label(f0) + " ›",
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                    Text(
+                        text = "F0 提取器 · 快速(FCPE) 更快，标准(RMVPE) 音准更稳；点击切换",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
             }
         }
 
@@ -265,35 +358,67 @@ fun HomeScreen(
             Card(
                 modifier = Modifier
                     .padding(horizontal = 12.dp)
-                    .padding(bottom = 8.dp),
+                    .padding(bottom = 8.dp).fillMaxWidth(),
             ) {
-                Text(
-                    text = "亮度 $brightness / 100",
-                    modifier = Modifier.padding(start = 16.dp, top = 16.dp),
-                )
-                Slider(
-                    value = brightness.toFloat(),
-                    onValueChange = { vm.setDebugBrightness(it.toInt()) },
-                    valueRange = 0f..100f,
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .padding(bottom = 8.dp),
-                )
+                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(text = "亮度（高频补偿）", modifier = Modifier.weight(1f))
+                        Text(
+                            text = "$brightness / 100",
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                    Text(
+                        text = "brightness · 0~100 高频补偿；0 不变，越高高频越亮，过高可能刺耳",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                    Slider(
+                        value = brightness.toFloat(),
+                        onValueChange = { vm.setDebugBrightness(it.toInt()) },
+                        valueRange = 0f..100f,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                    )
+                }
             }
         }
     }
 
-    // F0 选择弹窗
+    BackHandler(enabled = showTargetPicker) { showTargetPicker = false }
+    if (showTargetPicker) {
+        TargetAppPickerDialog(
+            selectedTargets = targetApps,
+            onDismiss = { showTargetPicker = false },
+            onSelectionChange = { vm.setTargetApps(it) },
+        )
+    }
+
+    // F0 选择弹窗（gf_ref 仅在调试页保留）
     if (showF0Dialog) {
         OverlayDialog(
             show = showF0Dialog,
-            title = "选择 F0 提取器",
+            title = "选择音高检测（F0）",
+            summary = "快速（FCPE）速度更快，音准略逊；标准（RMVPE）音准更稳，速度稍慢",
             onDismissRequest = { showF0Dialog = false },
         ) {
-            listOf("fcpe", "rmvpe", "gf_ref").forEach { m ->
+            listOf(
+                "fcpe" to "快速（FCPE）",
+                "rmvpe" to "标准（RMVPE）",
+            ).forEachIndexed { index, (m, desc) ->
+                if (index > 0) Spacer(modifier = Modifier.height(12.dp))
                 TextButton(
-                    text = m + if (m == f0) "(当前)" else "",
+                    text = desc + if (m == f0) "（当前）" else "",
                     onClick = {
                         vm.setDebugF0(m)
                         vm.ensureF0(m)
@@ -340,26 +465,42 @@ fun HomeScreen(
     }
 }
 
-/** 参数输入行:标签 + TextField。 */
+/** 参数输入行:中文标签 + 输入框，下方一行白话说明。 */
 @Composable
-private fun ParamRow(label: String, value: String, onChange: (String) -> Unit) {
+private fun ParamRow(label: String, hint: String, value: String, onChange: (String) -> Unit) {
     Card(
         modifier = Modifier
             .padding(horizontal = 12.dp)
-            .padding(bottom = 8.dp),
+            .padding(bottom = 8.dp).fillMaxWidth(),
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(text = label, modifier = Modifier.weight(1f))
-            TextField(
-                value = value,
-                onValueChange = onChange,
-                modifier = Modifier.width(140.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(text = label, modifier = Modifier.weight(1f))
+                TextField(
+                    value = value,
+                    onValueChange = onChange,
+                    modifier = Modifier.width(140.dp),
+                )
+            }
+            Text(
+                text = hint,
+                style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.padding(top = 4.dp),
             )
         }
     }
+}
+
+internal fun f0Label(m: String): String = when (m) {
+    "fcpe" -> "快速（FCPE）"
+    "rmvpe" -> "标准（RMVPE）"
+    else -> m
 }

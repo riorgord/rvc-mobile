@@ -2,7 +2,7 @@
 
 自研 RVC 实时变声引擎(Android)。通过 Magisk/KernelSU 注入小米音频变声处理库并替换原版变声线路，App 内加载角色包（RVC 模型）实时变声，可作用于微信/QQ/游戏等使用系统变声的应用。
 
-> 状态:开发中（0.1.3a，尚未正式发布）。当前仓库为 App 工程 + 模型打包脚本，不包含任何未授权音源。
+> 状态:1.0.0-rc1（RC1，功能冻结，待正式发布）。当前仓库为 App 工程 + 模型打包脚本，不包含任何未授权音源。
 
 ## 致谢
 
@@ -12,7 +12,10 @@
 ## 特性
 
 - 小米音频变声注入模块 `voicechange_hook_replacer`（5 个系统变声库替换 + `rvc_vc_relay` 开机自启；APK assets 内置）
+- 小米游戏加速侧栏注入变声（LSPosed 模块 `com.rvc.sidebar`；APK assets 内置，设置页「安装 / 更新侧栏模块」一键 root 安装/更新；启用与作用域 `com.miui.securitycenter` 需在 LSPosed 中操作）
 - 实时 RVC 流式推理（QNN/HTP NPU 加速）
+- F0 音高提取器可选：快速（FCPE）/ 标准（RMVPE）；支持亮度/高频补偿（0~100）
+- 目标应用选择与前台识别：按前台应用自动切换生效目标，首页与常驻通知显示「当前生效：<应用名>」
 - 触发线路：YouMe（`magicVoiceInfo`）/ 旧 C++ ABI（`switch=on;mode=men`），共用同一 RVC 引擎
 - 支持手机端 App 内「完全卸载 / 恢复原版变声」（无需 adb）：停止变声并复位触发参数、移除侧栏 LSPosed 模块与注入模块、删除侧栏缓存，并提示重启恢复原版系统变声库（前台服务 + 常驻通知；首次启动引导将省电策略设为「无限制」）
 - 引擎致命失败时自动停止服务、清除系统触发并回退原声，同时展示错误 + 异常通知
@@ -52,7 +55,8 @@
 
 - `MODIFY_AUDIO_SETTINGS`：写入系统变声触发参数（必需）。
 - `POST_NOTIFICATIONS`：前台服务常驻通知与引擎异常通知；Android 13+ 需用户授权通知权限。
-- `RECORD_AUDIO`：仅在隐藏调试页执行实时录音测试时使用。
+- `PACKAGE_USAGE_STATS`：读取前台应用事件，用于按目标 App 自动切换生效变声；有 root 时由 App 自动执行 appops 授权。
+- `RECORD_AUDIO`：试听/隐藏调试页的实时录音测试与麦克风前台服务。
 - `MANAGE_EXTERNAL_STORAGE` / 网络：角色包、共享件与在线目录。
 - 首次启动会弹出一次「开启后台无限制」引导（应用信息 → 省电策略 → 无限制；部分系统还需允许自启动）；之后可在设置页「后台运行设置」再次进入应用详情。
 - 若安装了墓碑 / NoActive 等第三方冻结工具，请将 RVC Mobile 加入白名单放行；省电策略设为「无限制」不能替代白名单，否则变声引擎可能卡在启动中。
@@ -81,26 +85,28 @@
 | SoC | soc_id | HTP 版本 | 设备示例 | 状态 |
 |---|---|---|---|---|
 | sm8475 | 42 | V69 | 骁龙 8+ Gen 1 | ✅ 已实测(K50U) |
-| sm8450 | 36 | V69 | 骁龙 8 Gen 1 | ⚠ 已编译,未实测 |
-| sm8550 | 43 | V73 | 骁龙 8 Gen 2 | ⚠ 已编译,未实测 |
-| sm8650 | 57 | V75 | 骁龙 8 Gen 3 | ⚠ 已编译,未实测 |
-| sm8750 | 69 | V79 | 骁龙 8 Elite | ⚠ 已编译,未实测 |
-| sm8850 | 87 | V81 | 骁龙 8 Elite Gen 5 | ⚠ 已编译,未实测 |
+| sm8450 | 36 | V69 | 骁龙 8 Gen 1 | ⚠ 配置模板，未编译/未实测 |
+| sm8550 | 43 | V73 | 骁龙 8 Gen 2 | ⚠ 配置模板，未编译/未实测 |
+| sm8650 | 57 | V75 | 骁龙 8 Gen 3 | ⚠ 配置模板，未编译/未实测 |
+| sm8750 | 69 | V79 | 骁龙 8 Elite | ⚠ 已编译，未实测 |
+| sm8850 | 87 | V81 | 骁龙 8 Elite Gen 5 | ⚠ 配置模板，未编译/未实测 |
 
 ## 仓库结构
 
 ```
 android/                 Android App 工程
-  app/src/main/assets/     APK 内置资源(hexagon-v69 / testdata / voicechange_hook_replacer.zip)
+  app/src/main/assets/     APK 内置资源(testdata / voicechange_hook_replacer.zip / rvc_sidebar.apk)
+  app/src/main/jniLibs/    QNN/HTP 运行库(含 V69~V81 skel/stub 等)
   app/src/main/java/...    Kotlin 源码
 model-builder/            RVC 模型转换/打包工具
   build_shared.py          shared.zip 打包脚本(含 LICENSES)
   convert.py               ONNX -> QNN DLC 转换
   shared_src/              共享件源文件(不入库,gitignore)
   LICENSES/               许可证文本(随 shared.zip 分发)
+sidebar_lsposed/          LSPosed 侧栏模块源码(构建后作为 assets/rvc_sidebar.apk 打包)
+voicechange-hook/         变声注入模块源码(Magisk/KernelSU;打包为 voicechange_hook_replacer.zip)
 LICENSE                   App 代码许可证(GPL-3.0)
 THIRD_PARTY_NOTICES.md    第三方组件与许可声明
-docs/                     发布与合规文档
 ```
 
 ## 构建
@@ -133,6 +139,8 @@ cp -r <qnn-sdk>/include/QNN/* native/qnn_include/
 ```bash
 cd android
 ./gradlew clean :app:assembleDebug
+# Release 构建(仓库不含签名配置,需自备 android/keystore.properties):
+./gradlew clean :app:assembleRelease
 # 注意:删除/变更 assets 里的大文件后必须 clean 重建,否则 APK 会虚胖
 ```
 
@@ -149,7 +157,7 @@ python model-builder/build_shared.py \
 
 ## 在线目录(catalog)
 
-- 索引文件:`catalog.json`(仓库根目录)
+- 索引文件:`catalog.json`(由在线共享仓库 `riorgord/rvc-mobile-share` 维护,不随本仓库分发)
 - 镜像:抱脸 `riorgord/rvc-mobile-share`、魔塔 `rirogord/rvc-mobile-share`
 - App 流程:拉取 catalog → 识别本机 SoC → 过滤可用 shared/roles → 下载 + SHA256 校验
 - 当前 `roles` 为空:角色包只在获得干净授权/从零训练后才会收录
