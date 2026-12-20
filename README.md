@@ -29,13 +29,13 @@
 
 ### 已验证基线（开发机实测）
 
-| 项目 | 要求 |
-|---|---|
-| 机型 | Redmi K50 Ultra（22081212C） |
-| SoC / NPU | SM8475（骁龙 8+ Gen 1）/ QNN HTP V69 |
-| 系统 | Android 12（SDK 31）/ MIUI 13 |
-| Root | Magisk |
-| 目标库 | 存在 5 个小米变声目标路径之一（`libvoicechange` / `libXiaoMiMagicVoice` / `libYouMeMagicVoiceEngine`，位于 `system/lib64` 与 `system_ext/lib64`） |
+| 项目 | K50 Ultra 基线 | K80 Pro 基线 |
+|---|---|---|
+| 机型 | Redmi K50 Ultra（22081212C） | Redmi K80 Pro（24122RKC7C） |
+| SoC / NPU | SM8475（骁龙 8+ Gen 1）/ QNN HTP V69 | SM8750（骁龙 8 Elite）/ QNN HTP V79 |
+| 系统 | Android 12（SDK 31）/ MIUI 13 | HyperOS 3.0.3（Android 16） |
+| Root | Magisk | KernelSU |
+| 目标库 | 存在 5 个小米变声目标路径之一（`libvoicechange` / `libXiaoMiMagicVoice` / `libYouMeMagicVoiceEngine`，位于 `system/lib64` 与 `system_ext/lib64`） | 同左 |
 
 > 新注入模块不再依赖 `audio.primary.*.so`、音频 HAL 代际（Legacy/HIDL/AIDL）或内核后缀；旧 HAL 桥接（`audio.primary.rvc.so` / 24681）已从 App 退役。
 
@@ -49,7 +49,7 @@
 | 🟡 风险确认 | KernelSU 环境；或 Android 非 12 / 非 MIUI13 基线 | 弹窗 + 10 秒倒计时 + 勾选「我已阅读并理解上述风险」后放行 |
 | 🔴 拦截 | 未获得 root 授权；或 5 个目标变声库均不存在 | 仅「退出」，不可跳过 |
 
-> KernelSU 与 HyperOS 等非基线环境仍在验证计划中（K80P 用 HyperOS 3.0.3 + KSU 待验证），通过前一律走黄档确认；小米目标变声库缺失时模块无法生效，直接拦截。
+> K80 Pro（HyperOS 3.0.3 + KernelSU）已验证可用；App 当前保守策略仍将 KernelSU 以及非 Android 12 / 非 MIUI13 环境列为黄档确认，其他未验证的 HyperOS/KernelSU 组合安装前仍需确认。小米目标变声库缺失时模块无法生效，直接拦截。
 
 ### 权限与后台保活
 
@@ -88,7 +88,7 @@
 | sm8450 | 36 | V69 | 骁龙 8 Gen 1 | ⚠ 配置模板，未编译/未实测 |
 | sm8550 | 43 | V73 | 骁龙 8 Gen 2 | ⚠ 配置模板，未编译/未实测 |
 | sm8650 | 57 | V75 | 骁龙 8 Gen 3 | ⚠ 配置模板，未编译/未实测 |
-| sm8750 | 69 | V79 | 骁龙 8 Elite | ⚠ 已编译，未实测 |
+| sm8750 | 69 | V79 | 骁龙 8 Elite | ✅ 已实测(K80 Pro / HyperOS + KernelSU) |
 | sm8850 | 87 | V81 | 骁龙 8 Elite Gen 5 | ⚠ 配置模板，未编译/未实测 |
 
 ## 仓库结构

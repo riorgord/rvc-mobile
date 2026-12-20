@@ -2,7 +2,7 @@
 
 > 本文档是**发布前逐项核对清单**(C 类),不是使用说明(见 README.md)。
 > 状态:1.0.0-rc1(RC1,功能冻结,待发布)
-> 2026-12-20 更新:RC1 版本号三件套已同步;K50U 上「完全卸载/恢复原版」验证 PASS,LSP 侧栏注入与侧栏去头像已真机验收;正式发布仍等待 K80P / HyperOS 3.0.3 + KernelSU 交叉验证。
+> 2026-12-20 更新:RC1 版本号三件套已同步;K50U（Magisk）与 K80 Pro（HyperOS 3.0.3 + KernelSU）两条基线均已真机验证;K50U 上「完全卸载/恢复原版」验证 PASS,LSP 侧栏注入与侧栏去头像已真机验收;待签名覆盖安装确认后即可发布。
 
 ## 1. 版本与构建
 
@@ -40,8 +40,8 @@
 | APK(release) | `gradlew :app:assembleRelease` | 主分发物 |
 | shared.zip | `model-builder/build_shared.py` | 在线库下载 + SAF 导入;含 LICENSES/ |
 | 角色包(zip) | `model-builder/build_role.py` | 转化脚本产出,本地导入 |
-| 变声注入模块(voicechange_hook_replacer.zip) | APK assets 内置（源 `research/rvc/voicechange-hook/`） | Magisk/KernelSU 安装；替换小米变声库 + relay |
-| 侧栏模块(rvc_sidebar.apk) | APK assets 内置（源 `research/rvc/sidebar_lsposed/` release） | `com.rvc.sidebar`；设置页「安装 / 更新侧栏模块」root 一键安装；LSPosed 启用与作用域需手动 |
+| 变声注入模块(voicechange_hook_replacer.zip) | APK assets 内置（源 `voicechange-hook/`） | Magisk/KernelSU 安装；替换小米变声库 + relay |
+| 侧栏模块(rvc_sidebar.apk) | APK assets 内置（源 `sidebar_lsposed/` release） | `com.rvc.sidebar`；设置页「安装 / 更新侧栏模块」root 一键安装；LSPosed 启用与作用域需手动 |
 | catalog.json | 手动维护 | 在线索引;`devices` 表按 SoC 过滤 |
 
 ## 5. 发布前功能回归(真机 K50U)
@@ -65,11 +65,12 @@
 - [x] LSP 侧边栏注入：`sidebar_lsposed` 已在 K50U 真机运行，5 项附加题及侧栏去首字头像真机验收通过（2026-12-19/20）
 - [x] 版本三件套：App `1.0.0-rc1`(9) / 侧栏 `1.0.0-rc1-0.1.1`(3) / hook `1.0.0-rc1-v0.3-bridge-m1`(5)（2026-12-20）
 - [x] F0 快速/标准切换与亮度参数接通实时链路；目标应用切换后首页与通知显示生效应用名
-- [ ] 正式发布前仍需：K80P / HyperOS 3.0.3 + KernelSU 交叉验证、签名覆盖安装确认
+- [x] K80 Pro / HyperOS 3.0.3 + KernelSU 交叉验证（已验证可用）
+- [ ] 发布前仍需：签名覆盖安装确认
 
 ## 6. 已知限制（发布说明中声明）
 
-- 已验证基线仅 K50U（MIUI13 / Android 12 / Magisk + 小米变声库）；KernelSU、非 Android 12（含 K80P HyperOS）为黄档待验证
+- 已验证基线：K50U（MIUI13 / Android 12 / Magisk + 小米变声库）与 K80 Pro（HyperOS 3.0.3 / Android 16 / KernelSU + 小米变声库）；其他未验证的 KernelSU / HyperOS 环境仍走黄档确认
 - 旧 HAL 机架（`audio.primary.*.so` 虚拟 HAL / `rvc_module.zip`）已退役并归档，不再描述为可用方案
 - HTP V69：fp16 卷积全灭（htp-fp16-conv-broken），模型用 fp32
 - 熄屏降频 ~4.5x，长任务建议亮屏
@@ -78,4 +79,4 @@
 - 系统设置直接卸载 App 不会触发清理：必须先走 App 内「完全卸载 / 恢复原版变声」，重启后再卸载 RVC Mobile；或按 README 手动清理
 - 彻底卸载清理需要 root 授权；侧栏模块自动卸载失败时需到系统设置手动卸载 `com.rvc.sidebar`
 - 完全卸载清理/重启回原版已在 K50U 真机验证通过（2026-12-19；清理期间曾出现 root 管理器 Magisk「面具」ANR，清理本身完成，重启后正常，后续可评估缓存写入/批量 su 优化）
-- K80 KernelSU 交叉验证尚未完成，正式发布需等待（当前版本号 `1.0.0-rc1`）
+- K80 Pro（HyperOS 3.0.3 + KernelSU）已验证可用；其他未验证的 KernelSU / HyperOS 环境仍按黄档确认

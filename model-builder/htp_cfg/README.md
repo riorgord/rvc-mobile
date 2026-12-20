@@ -28,7 +28,7 @@ htp_cfg/
 | sm8475 | 8+ Gen 1（K50U） | 42 | v69 | 已验证（真机 K50U，FP32） |
 | sm8550 | 8 Gen 2 | 43 | v73 | 模板已补齐；未编译 / 未真机 |
 | sm8650 | 8 Gen 3 | 57 | v75 | 模板已补齐；未编译 / 未真机 |
-| sm8750 | 8 Elite | 69 | v79 | 曾用同配置编译通过（ltv3 context），未真机 |
+| sm8750 | 8 Elite | 69 | v79 | 已验证（真机 K80 Pro，HyperOS + KernelSU） |
 | sm8850 | 8 Elite Gen 5 | 87 | v81 | 模板已补齐；未编译 / 未真机 |
 
 - **8 Elite Gen 6（2026-09 发布）不在 QNN 2.47 的支持表/文档里**，这里不猜 `soc_id`/`dsp_arch`；等新 QAIRT SDK 文档给出官方值后，新建 `htp_cfg/<新版本>/<soc>/`。
