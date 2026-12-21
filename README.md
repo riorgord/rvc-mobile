@@ -2,7 +2,7 @@
 
 自研 RVC 实时变声引擎(Android)。通过 Magisk/KernelSU 注入小米音频变声处理库并替换原版变声线路，App 内加载角色包（RVC 模型）实时变声，可作用于微信/QQ/游戏等使用系统变声的应用。
 
-> 状态:1.0.0-rc1（RC1，功能冻结，待正式发布）。当前仓库为 App 工程 + 模型打包脚本，不包含任何未授权音源。
+> 状态:1.0.0-rc2（RC2，兼容新版小米安全中心，待正式发布）。当前仓库为 App 工程 + 模型打包脚本，不包含任何未授权音源。
 
 ## 致谢
 
@@ -12,7 +12,7 @@
 ## 特性
 
 - 小米音频变声注入模块 `voicechange_hook_replacer`（5 个系统变声库替换 + `rvc_vc_relay` 开机自启；APK assets 内置）
-- 小米游戏加速侧栏注入变声（LSPosed 模块 `com.rvc.sidebar`；APK assets 内置，设置页「安装 / 更新侧栏模块」一键 root 安装/更新；启用与作用域 `com.miui.securitycenter` 需在 LSPosed 中操作）
+- 小米游戏加速侧栏注入变声（LSPosed 模块 `com.rvc.sidebar`；动态捕获面板布局，不依赖安全中心混淆类名；APK assets 内置，设置页「安装 / 更新侧栏模块」一键 root 安装/更新；启用与作用域 `com.miui.securitycenter` 需在 LSPosed 中操作）
 - 实时 RVC 流式推理（QNN/HTP NPU 加速）
 - F0 音高提取器可选：快速（FCPE）/ 标准（RMVPE）；支持亮度/高频补偿（0~100）
 - 目标应用选择与前台识别：按前台应用自动切换生效目标，首页与常驻通知显示「当前生效：<应用名>」

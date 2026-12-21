@@ -11,8 +11,9 @@ import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 
 /**
- * 找到 f0 面板里的原控件(全部按资源名解析,对版本混淆更稳),
+ * 找到变声面板里的原控件(全部按资源名解析,对版本混淆更稳),
  * 把「RVC变声」页签/主页面/设置页注入到 view_layout。
+ * 面板对象由 RvcSidebarModule 通过面板布局 inflate 动态捕获(旧版回退构造器锚点)。
  */
 object RvcSidebarInjector {
     private const val TAG = "RvcSidebarInject"

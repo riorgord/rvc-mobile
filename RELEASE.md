@@ -1,23 +1,23 @@
 # RELEASE 发布检查清单(RVC Mobile)
 
 > 本文档是**发布前逐项核对清单**(C 类),不是使用说明(见 README.md)。
-> 状态:1.0.0-rc1(RC1,功能冻结,待发布)
-> 2026-12-20 更新:RC1 版本号三件套已同步;K50U（Magisk）与 K80 Pro（HyperOS 3.0.3 + KernelSU）两条基线均已真机验证;K50U 上「完全卸载/恢复原版」验证 PASS,LSP 侧栏注入与侧栏去头像已真机验收;待签名覆盖安装确认后即可发布。
+> 状态:1.0.0-rc2(RC2,安全中心兼容修复,待发布)
+> 2026-12-21 更新:RC2 版本号三件套已同步;侧栏采用「布局 inflate 动态锚点 + 旧构造器兜底」,K50U 旧安全中心 9.0.3(仅动态构建)与新版 10.5.2-260718.0.1(旧构造器失效、动态锚点命中 `com.miui.gamebooster.customview.y`)均真机注入通过;`rvc_sidebar.apk` 与 `voicechange_hook_replacer.zip` 已替换进 App assets,主 App release 已构建并校验（APK 内两份资产哈希一致）。
 
 ## 1. 版本与构建
 
-- [ ] `android/app/build.gradle.kts`:versionCode / versionName 与本次发布一致
-  - 当前:versionCode 9,versionName 1.0.0-rc1
-  - 规则:versionCode 单调递增;versionName 为标准 RC 形式 `1.0.0-rcN`;组件归属版本 `1.0.0-rcN-<组件自身版本>`（侧栏 `1.0.0-rc1-0.1.1`、hook `1.0.0-rc1-v0.3-bridge-m1`）
+- [x] `android/app/build.gradle.kts`:versionCode / versionName 与本次发布一致
+  - 当前:versionCode 10,versionName 1.0.0-rc2
+  - 规则:versionCode 单调递增;versionName 为标准 RC 形式 `1.0.0-rcN`;组件归属版本 `1.0.0-rcN-<组件自身版本>`（侧栏 `1.0.0-rc2-0.1.2`、hook `1.0.0-rc2-v0.3-bridge-m1`）
 - [x] 设置页「关于」显示的版本号从 PackageManager 动态读取（不再硬编码，随 build.gradle 变化）
-- [ ] `gradlew :app:assembleRelease` 构建通过(签名见下)
+- [x] `gradlew :app:assembleRelease` 构建通过(签名见下)（2026-12-21；APK 81,900,281 bytes，SHA256 `d3e5eff8dc5b6125e9223d524ab87cfb0769078c22db0d6f0882e40699e3c46d`）
 
 ## 2. 签名
 
-- [ ] release keystore:位于仓库外,由 `android/keystore.properties` 指向(不入库)
-- [ ] `android/keystore.properties` 存在且被 gitignore(不入库)
-- [ ] 签名后 `apksigner verify --print-certs` 确认
-- [ ] 升级安装(旧版本 → 新版本)签名一致,能覆盖安装
+- [x] release keystore:位于仓库外,由 `android/keystore.properties` 指向(不入库)
+- [x] `android/keystore.properties` 存在且被 gitignore(不入库)
+- [x] 签名后 `apksigner verify --print-certs` 确认（CN=RVC Mobile；证书 SHA-256 `4112fec2bfbd152d9c5c2549092b887d8a8f69663e751acc5d3c22e957dfeca5`）
+- [x] 升级安装(旧版本 → 新版本)签名一致,能覆盖安装（RC2 证书与 K50U 已装 1.0.0-rc1 完全一致；2026-12-21 已 `adb install -r` 覆盖安装成功，versionCode 9 → 10，versionName 1.0.0-rc2）
 
 ## 3. 许可与合规(开源发布前必查)
 
@@ -63,14 +63,17 @@
 - [ ] 后台/熄屏：前台服务 + 常驻通知；锁屏/切微信通话不中断（需手机解锁验证 + 省电策略「无限制」+ 允许自启动 + 不从最近任务划掉）
 - [ ] 旧 HAL 退役回归：确认无旧 HAL 开关/端口 24681/`rvc_module.zip` 依赖；安装包内不再包含旧模块资产
 - [x] LSP 侧边栏注入：`sidebar_lsposed` 已在 K50U 真机运行，5 项附加题及侧栏去首字头像真机验收通过（2026-12-19/20）
-- [x] 版本三件套：App `1.0.0-rc1`(9) / 侧栏 `1.0.0-rc1-0.1.1`(3) / hook `1.0.0-rc1-v0.3-bridge-m1`(5)（2026-12-20）
+- [x] 安全中心跨版本兼容：K50U 安全中心 9.0.3 仅动态路径注入通过；新版 10.5.2-260718.0.1 上旧构造器未命中，布局 inflate 动态锚点命中 `com.miui.gamebooster.customview.y` 并注入「RVC 变声」页，一级界面与 K80 Pro 对齐（2026-12-21）
+- [x] 版本三件套：App `1.0.0-rc2`(10) / 侧栏 `1.0.0-rc2-0.1.2`(4) / hook `1.0.0-rc2-v0.3-bridge-m1`(6)（2026-12-21）
+- [x] RC2 资产与构建：`rvc_sidebar.apk`（versionCode 4 / `1.0.0-rc2-0.1.2`，SHA256 `b6cad21bbbcaefd9824144f00b0a94ec9a38a024b67cfe2b20bc1895d8b2389e`）与 `voicechange_hook_replacer.zip`（`version=1.0.0-rc2-v0.3-bridge-m1` / versionCode 6，SHA256 `53b358c22112ec54dfef838c6658e97e011c8bf640dc8fab62ee8a11b544372e`）已替换进 App assets；主 App release 构建成功，APK 内资产哈希与源资产一致（2026-12-21）
 - [x] F0 快速/标准切换与亮度参数接通实时链路；目标应用切换后首页与通知显示生效应用名
 - [x] K80 Pro / HyperOS 3.0.3 + KernelSU 交叉验证（已验证可用）
-- [ ] 发布前仍需：签名覆盖安装确认
+- [x] 签名覆盖安装确认：2026-12-21 已在 K50U 上 `adb install -r` 覆盖安装 RC2 成功（versionCode 9 → 10，versionName 1.0.0-rc2）
 
 ## 6. 已知限制（发布说明中声明）
 
-- 已验证基线：K50U（MIUI13 / Android 12 / Magisk + 小米变声库）与 K80 Pro（HyperOS 3.0.3 / Android 16 / KernelSU + 小米变声库）；其他未验证的 KernelSU / HyperOS 环境仍走黄档确认
+- 已验证基线：K50U（MIUI13 / Android 12 / Magisk + 小米变声库；安全中心 9.0.3 与 10.5.2-260718.0.1）与 K80 Pro（HyperOS 3.0.3 / Android 16 / KernelSU + 小米变声库）；其他未验证的 KernelSU / HyperOS 环境仍走黄档确认
+- 侧栏注入跨版本依赖安全中心布局资源名 `gb_voice_changer_window_layout_new` 动态捕获，旧构造器 `f0`/`C` 仅作兜底；其他安全中心/ROM 版本仍需真机确认
 - 旧 HAL 机架（`audio.primary.*.so` 虚拟 HAL / `rvc_module.zip`）已退役并归档，不再描述为可用方案
 - HTP V69：fp16 卷积全灭（htp-fp16-conv-broken），模型用 fp32
 - 熄屏降频 ~4.5x，长任务建议亮屏

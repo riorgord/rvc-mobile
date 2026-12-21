@@ -1,7 +1,7 @@
 # voicechange-hook — 小米变声钩子替身库模块(Magisk + KernelSU)
 
 位置:本仓库 `voicechange-hook/`。
-状态:**1.0.0-rc1-v0.3-bridge-m1**（组件自身版本 `v0.3-bridge-m1`） —— M0 替身库内建非阻塞 RVC2 桥接 + 独立 root 中继
+状态:**1.0.0-rc2-v0.3-bridge-m1**（组件自身版本 `v0.3-bridge-m1`） —— M0 替身库内建非阻塞 RVC2 桥接 + 独立 root 中继
 `rvc_vc_relay`(AF_UNIX `/data/vendor/audio/vc_rvc.sock` ↔ TCP `127.0.0.1:24682`,
 `--echo` 测试模式);无 App/无输出时回退逐字节透传。M1 已在 K50U 接入 RVC App
 前台服务:VCTest 触发 → 替身桥 → relay → App EchoHandler → 回写 PCM 闭环 300 Hz 全段通过。
@@ -100,7 +100,7 @@ voicechange-hook/
 │   ├── host_test.sh       host 逻辑自测入口(old/C6/YouMe/字节不变)
 │   └── test_skeleton.sh   骨架安装/语法检查
 └── module/
-    ├── module.prop        id=voicechange_hook_replacer, 1.0.0-rc1-v0.3-bridge-m1
+    ├── module.prop        id=voicechange_hook_replacer, 1.0.0-rc2-v0.3-bridge-m1
     ├── rvc_vc_relay       编译好的 root 中继(service.sh 启动)
     ├── customize.sh       环境识别 + payload 清点 + chmod/chown/chcon
     ├── post-fs-data.sh    KSU 无 metamodule → mount-overlay.sh;Magisk 不做事

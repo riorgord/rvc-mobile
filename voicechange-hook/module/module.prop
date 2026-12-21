@@ -1,6 +1,6 @@
 id=voicechange_hook_replacer
 name=Xiaomi VoiceChange Hook Replacer
-version=1.0.0-rc1-v0.3-bridge-m1
-versionCode=5
+version=1.0.0-rc2-v0.3-bridge-m1
+versionCode=6
 author=deepseek
 description=Replace Xiaomi audioserver voice-change backend libs (libvoicechange.so + YouMe engine) with substitute builds. Covers MIUI13/14 / HyperOS 1-4. Magisk + KernelSU dual-compatible (meta-overlayfs or self-overlay fallback). No Zygisk. v0.3 M0: non-blocking RVC2 bridge in stubs + independent root relay rvc_vc_relay (AF_UNIX /data/vendor/audio/vc_rvc.sock <-> TCP 127.0.0.1:24682, --echo test mode); no backend/no output falls back to byte pass-through. logcat tag VoiceChangeRepl.

@@ -11,8 +11,8 @@ android {
         applicationId = "com.rvc.sidebar"
         minSdk = 29
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.0.0-rc1-0.1.1"
+        versionCode = 4
+        versionName = "1.0.0-rc2-0.1.2"
     }
 
     buildTypes {

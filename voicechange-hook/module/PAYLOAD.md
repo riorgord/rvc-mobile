@@ -1,6 +1,6 @@
 # PAYLOAD — 替身库清单与 ABI 契约
 
-> 当前版本 **1.0.0-rc1-v0.3-bridge-m1**（组件自身版本 `v0.3-bridge-m1`）:5 个 `.so` 已放入 `module/system/...` 并打进 zip。
+> 当前版本 **1.0.0-rc2-v0.3-bridge-m1**（组件自身版本 `v0.3-bridge-m1`）:5 个 `.so` 已放入 `module/system/...` 并打进 zip。
 > 行为 = 替身内建非阻塞 RVC2 桥(独立 I/O 线程;`process` 路径投递输入帧/取回输出帧),
 > 经 `/data/vendor/audio/vc_rvc.sock` ↔ `rvc_vc_relay`(normal: TCP `127.0.0.1:24682` ↔ AF_UNIX,
 > 供 RVC App/引擎接入;`--echo` 回显自测)连接后端;后端未连接/无输出时**回退逐字节透传**
@@ -100,7 +100,7 @@
 
 ```
 module/
-  module.prop          模块信息(id=voicechange_hook_replacer, v0.3-bridge-m0)
+  module.prop          模块信息(id=voicechange_hook_replacer, v0.3-bridge-m1)
   rvc_vc_relay         独立 root 中继(normal TCP↔AF_UNIX / --echo 自测)
   customize.sh         安装/更新:环境识别(KSU/Magisk)、payload 清点、chcon
   post-fs-data.sh      KSU 无 metamodule 时调 mount-overlay.sh;Magisk 不做事
