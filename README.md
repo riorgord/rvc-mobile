@@ -2,7 +2,7 @@
 
 自研 RVC 实时变声引擎（Android）。通过**官方 Shizuku Root 模式**拉起 root helper 提供虚拟麦克风，把目标应用（微信/QQ/游戏等）的录音替换为 RVC 实时变声结果，由 App 内加载角色包（RVC 模型）实时推理。
 
-> 状态：**1.0.0-rc3（RC3 已构建并在 K50U 覆盖安装、基础回归通过，待正式发布）**。当前唯一机架是官方 Shizuku 虚拟麦（需 Root 模式）；RC2 的旧 root 注入模块（`voicechange_hook_replacer`）与 LSPosed 侧栏（`com.rvc.sidebar`）已退役，不再随 App 分发。`android/app/build.gradle.kts` 已 bump 到 `versionCode 11 / 1.0.0-rc3`，最终 APK 已构建并覆盖安装到 K50U；完整回归勾选项见 `RELEASE.md`，升级与旧模块迁移见 [`RELEASE_NOTES_RC3.md`](./RELEASE_NOTES_RC3.md)。
+> 状态：**1.0.0-rc3（最终 APK 已构建、K50U 覆盖安装与基础回归完成，用户微信验收通过；待正式发布）**。当前唯一机架是官方 Shizuku 虚拟麦（需 Root 模式）；RC2 的旧 root 注入模块（`voicechange_hook_replacer`）与 LSPosed 侧栏（`com.rvc.sidebar`）已退役，不再随 App 分发。`android/app/build.gradle.kts` 已 bump 到 `versionCode 11 / 1.0.0-rc3`，最终 APK 已构建并覆盖安装到 K50U；完整回归勾选项见 `RELEASE.md`，升级与旧模块迁移见 [`RELEASE_NOTES_RC3.md`](./RELEASE_NOTES_RC3.md)。
 > 当前仓库为 App 工程 + 模型打包脚本，不包含任何未授权音源。
 
 ## 致谢

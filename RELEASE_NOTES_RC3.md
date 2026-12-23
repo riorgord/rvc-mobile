@@ -1,6 +1,6 @@
-# RVC Mobile 1.0.0-rc3 发布与迁移说明（已构建，待正式发布）
+# RVC Mobile 1.0.0-rc3 发布与迁移说明（最终构建，待正式发布）
 
-> **状态：最终 RC3 APK 已构建并在 K50U 覆盖安装验证（待正式发布）。** `versionCode 11 / 1.0.0-rc3`；APK 81,218,031 bytes / SHA256 `52D5E3C6E8F1AF7B44823B86BC1170D5C551334A81B3080A93B315A754B7CD12`（2026-12-23 11:10:38）。**RC2 → RC3 必须按 §2 手工清理旧模块并重启**；尚未完成的真机回归项见 `RELEASE.md`。
+> **状态：最终 RC3 APK 已构建并在 K50U 覆盖安装、基础回归及用户微信语音验收通过（待正式发布）。** `versionCode 11 / 1.0.0-rc3`；APK 81,218,031 bytes / SHA256 `52D5E3C6E8F1AF7B44823B86BC1170D5C551334A81B3080A93B315A754B7CD12`（2026-12-23 11:10:38）。**RC2 → RC3 必须按 §2 手工清理旧模块并重启**；尚未完成的真机回归项见 `RELEASE.md`。
 
 ## 1. 这一版的核心变化
 
@@ -71,10 +71,11 @@ RC3 不改系统库、不装 root/LSPosed 模块、不写系统触发参数，�
 ## 5. 当前支持边界与未验证项
 
 - **已验证（2026-12-23 最终 RC3 APK）**：Redmi K50 Ultra（SM8475 / Android 12 / MIUI13 / Magisk）+ 官方 Shizuku 13.5.2.r1028 Root 模式。`versionCode 10 → 11 / versionName 1.0.0-rc3` 覆盖安装成功且数据/模型/角色保留，签名一致；设置页版本显示 `1.0.0-rc3` 且旧入口已清理；手机重启后 `/data/adb/modules` 为空、无 `com.rvc.sidebar`、无 `/data/system/rvc_sidebar_cache.json`、无旧 relay；实时变声开启后 helper `uid=0`/`POLICY_REGISTERED rc=0`/目标微信就绪，关闭后 `EOF`/`CAP_STOP`/`POLICY_UNREGISTERED`/`EXIT`；通知栏面板可弹出/最小化；运行中 force-stop 后 App/helper 进程退出。
-- **准备期历史验证**：RC3 准备期 APK 已完成微信实际语音变声打通、队列复位 `dropped=0/queue=0` 与用户听感验收（残余尾部延迟见 §1）；最终 APK 尚未重新做微信实际录音听感复测。
+- **最终 APK 用户微信验收（2026-12-23）**：K50U + 官方 Shizuku Root + 目标微信实际语音变声，用户确认“**微信没问题**”，听感/实际语音验收通过（残余尾部延迟限制见 §1/§6）。
+- **准备期历史验证**：RC3 准备期 APK 已完成微信实际语音变声打通、队列复位 `dropped=0/queue=0` 与用户听感验收（残余尾部延迟见 §1）。
 - **未验证**：K80 Pro（HyperOS 3.0.3 / KernelSU）或其他 ROM/SoC 的 RC3 新 Shizuku 机架；全新安装、无授权/非 Root/ADB 模式拒绝分支、传输/引擎致命错误提示、多目标切换、参数/角色导入管理、锁屏后台/来电等 `RELEASE.md` 未勾选项。K80 Pro 的旧 RC2 root hook/侧栏验证只属于历史版本，不能当作 RC3 已支持。
 - **不支持**：MIUI13 无 root（官方 Shizuku ADB 模式缺少 `MODIFY_AUDIO_ROUTING`）；任何非官方 Shizuku fork / CVE 提权；当前 helper 也拒绝非 root（`uid!=0`）身份。
-- **正式发布前仍需完成**：`RELEASE.md` 中未勾选的回归项补测/确认（包括最终 APK 微信实际语音复测与卸载/全新安装），以及发布归档。
+- **正式发布前仍需完成**：`RELEASE.md` 中未勾选的回归项补测/确认（全新安装/卸载、未授权/失败分支、参数/角色管理、锁屏后台等）以及正式发布操作。
 
 ## 6. 已知限制摘要
 
