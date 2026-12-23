@@ -154,7 +154,7 @@ object AuditionManager {
     private fun waitTakeoverStopped(ctx: Context) {
         val deadline = System.currentTimeMillis() + 3000L
         while (System.currentTimeMillis() < deadline) {
-            if (!VoiceChangeService.isRunning() && !HookRvcBridge.isRunning() &&
+            if (!VoiceChangeService.isRunning() && !VoiceChangeService.isTransportRunning() &&
                 !VoiceChangeService.lastEngineAlive()
             ) {
                 return
@@ -166,7 +166,7 @@ object AuditionManager {
                 throw RuntimeException("试听已取消")
             }
         }
-        if (VoiceChangeService.isRunning() || HookRvcBridge.isRunning() ||
+        if (VoiceChangeService.isRunning() || VoiceChangeService.isTransportRunning() ||
             VoiceChangeService.lastEngineAlive()
         ) {
             throw RuntimeException("无法暂停当前变声接管，请稍后重试")
@@ -302,7 +302,7 @@ object AuditionManager {
         try {
             VoiceChangeService.start(
                 ctx, p.key, p.rms, p.idx, p.prot,
-                VoiceChangeHook.ROUTE_YOUME, role, p.f0, p.brightness
+                role = role, f0 = p.f0, brightness = p.brightness,
             )
         } catch (t: Throwable) {
             resumeRole = null

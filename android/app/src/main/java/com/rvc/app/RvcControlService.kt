@@ -19,13 +19,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * m3:2 小米游戏加速侧栏 ↔ RVC App 控制通道。
+ * 悬浮面板/试听控制通道。
  *
  * - 绑定式 AIDL:角色列表/选角色写 prefs/六参数/状态与错误/试听控制/停止接管;
  *   只接受本应用、system uid(1000) 与 adb shell(2000),其他调用者返回错误。
- * - 试听使用 microphone 类型前台服务(ACTION_AUDITION_RECORD / STOP),
- *   由侧栏模块(system uid)直接 startForegroundService 拉起,不触发变声接管。
- * - 进入侧栏页面不会绑定本服务;仅首次点角色卡/长按试听才拉起 App 进程。
+ * - 试听使用 microphone 类型前台服务(ACTION_AUDITION_RECORD / STOP)。
  */
 class RvcControlService : Service() {
     companion object {
@@ -88,7 +86,6 @@ class RvcControlService : Service() {
                 return JSONObject().put("ok", false).put("error", "角色未安装").toString()
             }
             RoleManager.setCurrentRole(getSharedPreferences("rvc_prefs", MODE_PRIVATE), id)
-            RvcSidebarCache.writeAsync(this@RvcControlService)
             return JSONObject().put("ok", true).put("role", id).toString()
         }
 
@@ -100,7 +97,6 @@ class RvcControlService : Service() {
             val id = roleId?.trim().orEmpty()
             if (id.isEmpty() || id == "original") {
                 VoiceChangeService.stop(applicationContext)
-                RvcSidebarCache.writeAsync(this@RvcControlService)
                 return JSONObject().put("ok", true).put("role", JSONObject.NULL).toString()
             }
             if (RoleManager.roleDirFor(filesDir, id) == null) {
@@ -125,12 +121,10 @@ class RvcControlService : Service() {
                     rms = saved.rms,
                     idx = saved.idx,
                     prot = saved.prot,
-                    route = VoiceChangeHook.ROUTE_YOUME,
                     role = id,
                     f0 = saved.f0,
                     brightness = saved.brightness,
                 )
-                RvcSidebarCache.writeAsync(this@RvcControlService)
                 JSONObject().put("ok", true).put("role", id).put("params", saved.toJson()).toString()
             } catch (t: Throwable) {
                 Log.w(TAG, "startTakeover failed: ${t.javaClass.simpleName}: ${t.message}")
@@ -152,7 +146,6 @@ class RvcControlService : Service() {
                 ),
             )
             RvcParamsBus.notifyChanged(saved)
-            RvcSidebarCache.writeAsync(this@RvcControlService)
             return JSONObject().put("ok", true).put("params", saved.toJson()).toString()
         }
 
@@ -168,7 +161,6 @@ class RvcControlService : Service() {
             val hp = RvcEarMonitor.findHeadphone(this@RvcControlService)
             Log.i(TAG, "setEarMonitor enabled=$enabled saved=${RvcEarMonitor.isEnabled(this@RvcControlService)} " +
                     "headphone=${hp?.type}/${hp?.productName}/id=${hp?.id}")
-            RvcSidebarCache.writeAsync(this@RvcControlService)
             return JSONObject()
                 .put("ok", true)
                 .put("earMonitorEnabled", RvcEarMonitor.isEnabled(this@RvcControlService))
@@ -212,10 +204,8 @@ class RvcControlService : Service() {
 
         override fun stopTakeover(): String {
             checkCaller()
-            VoiceChangeHook.clear(applicationContext)
             VoiceChangeService.clearLastError()
             VoiceChangeService.stop(applicationContext)
-            RvcSidebarCache.writeAsync(this@RvcControlService)
             return JSONObject().put("ok", true).toString()
         }
 
@@ -338,17 +328,16 @@ class RvcControlService : Service() {
     private fun buildStatus(): JSONObject {
         val appCtx = applicationContext
         val prefs = getSharedPreferences("rvc_prefs", MODE_PRIVATE)
-        val bridge = HookRvcBridge.stateSnapshot()
         return JSONObject()
             .put("ok", true)
             .put("active", VoiceChangeService.isRunning() || VoiceChangeService.active.value)
-            .put("connected", HookRvcBridge.isConnected())
+            .put("connected", VoiceChangeService.connected.value)
+            .put("chassis", VoiceChangeService.currentChassisLabel() ?: JSONObject.NULL)
             .put("engineReady", VoiceChangeService.engineReady())
             .put("engineError", VoiceChangeService.engineError() ?: JSONObject.NULL)
             .put("lastError", VoiceChangeService.lastError.value ?: JSONObject.NULL)
             .put("activeRole", VoiceChangeService.currentActiveRole() ?: JSONObject.NULL)
             .put("engineState", VoiceChangeService.engineState())
-            .put("bridgeState", bridge.toString())
             .put("audition", AuditionManager.statusJson())
             .put("params", RvcParamsStore.load(prefs).toJson())
             .put("earMonitorEnabled", RvcEarMonitor.isEnabled(appCtx))

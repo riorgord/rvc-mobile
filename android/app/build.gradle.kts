@@ -16,8 +16,8 @@ android {
         applicationId = "com.rvc.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.0.0-rc2"
+        versionCode = 11
+        versionName = "1.0.0-rc3"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -98,4 +98,9 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.3")
     implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.3")
     implementation("top.yukonga.miuix.kmp:miuix-icons-android:0.9.3")
+
+    // 官方 Shizuku：默认虚拟麦机架通过其 provider 绑定/请求授权/拉起 root helper
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
+    implementation("androidx.annotation:annotation:1.7.1")
 }

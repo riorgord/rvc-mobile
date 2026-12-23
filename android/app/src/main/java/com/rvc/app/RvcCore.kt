@@ -232,53 +232,6 @@ class RvcCore(applicationContext: Context) {
         return sb.toString().trim().ifBlank { "温度读取失败" }
     }
 
-    /** 已装注入模块版本(Magisk/KernelSU 模块 module.prop)。 */
-    fun moduleInstalledVersion(): String? {
-        val (rc, out) = runSu(
-            "grep '^version=' /data/adb/modules/voicechange_hook_replacer/module.prop 2>/dev/null"
-        )
-        if (rc != 0) return null
-        return out.trim().removePrefix("version=").ifBlank { null }
-    }
-
-    /** 已装侧栏 LSPosed 模块版本（PackageManager 查 com.rvc.sidebar；未装返回 null）。 */
-    fun sidebarInstalledVersion(): String? {
-        return try {
-            val pi = ctx.packageManager.getPackageInfo("com.rvc.sidebar", 0)
-            pi.versionName?.takeIf { it.isNotBlank() } ?: pi.versionCode.toString()
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
-    /** 解出 APK 内置的变声注入模块包到外部目录。 */
-    fun copyBundledModuleZip(): File? {
-        return try {
-            val dir = ctx.getExternalFilesDir(null) ?: ctx.filesDir
-            val f = File(dir, "voicechange_hook_replacer.zip")
-            ctx.assets.open("voicechange_hook_replacer.zip").use { input ->
-                f.outputStream().use { output -> input.copyTo(output) }
-            }
-            f
-        } catch (t: Throwable) {
-            null
-        }
-    }
-
-    /** 解出 APK 内置的侧栏 LSPosed 模块 APK 到外部目录。 */
-    fun copyBundledSidebarApk(): File? {
-        return try {
-            val dir = ctx.getExternalFilesDir(null) ?: ctx.filesDir
-            val f = File(dir, "rvc_sidebar.apk")
-            ctx.assets.open("rvc_sidebar.apk").use { input ->
-                f.outputStream().use { output -> input.copyTo(output) }
-            }
-            f
-        } catch (t: Throwable) {
-            null
-        }
-    }
-
     // ---------------- 纯工具 ----------------
 
     fun appVersionName(): String = try {

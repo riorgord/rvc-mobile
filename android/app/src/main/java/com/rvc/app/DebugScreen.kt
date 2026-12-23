@@ -120,8 +120,6 @@ fun DebugScreen(
 
             item(key = "action-row1") {
                 Row(modifier = Modifier.fillMaxWidth()) {
-                    ActionButton("设备检测", { vm.runDeviceCheckDebug() }, Modifier.weight(1f))
-                    Spacer(Modifier.width(8.dp))
                     ActionButton("3模型全检", { vm.runAllModels() }, Modifier.weight(1f))
                     Spacer(Modifier.width(8.dp))
                     ActionButton("全链路", { vm.runFullChain() }, Modifier.weight(1f))

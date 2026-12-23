@@ -52,8 +52,7 @@ fun HomeScreen(
     val vcServiceConnected by vm.vcServiceConnected.collectAsState()
     val vcServiceError by vm.vcServiceError.collectAsState()
     val activeTargetLabel by vm.vcActiveTargetLabel.collectAsState()
-    val vcRoute by vm.vcRoute.collectAsState()
-    val vcRouteLegacy = vcRoute == VoiceChangeHook.ROUTE_LEGACY
+    val overlayState by FloatingOverlay.state.collectAsState()
     val targetApps by vm.targetApps.collectAsState()
     val roles by vm.roles.collectAsState()
     val currentRoleId by vm.currentRoleId.collectAsState()
@@ -110,9 +109,9 @@ fun HomeScreen(
                             text = when {
                                 vcServiceError != null -> "⚠ $vcServiceError"
                                 vcServiceActive && vcServiceConnected ->
-                                    "前台服务运行中 · relay 已连接（${VoiceChangeHook.routeLabel(vcRoute)}）"
-                                vcServiceActive -> "前台服务运行中 · 等待 relay 连接"
-                                else -> "开启后启动注入变声线路（前台服务 + 常驻通知）"
+                                    "前台服务运行中 · Shizuku 虚拟麦已就绪"
+                                vcServiceActive -> "前台服务运行中 · 正在准备 Shizuku 虚拟麦…"
+                                else -> "开启后启动实时变声（Shizuku 虚拟麦）"
                             },
                             modifier = Modifier.padding(top = 4.dp),
                         )
@@ -131,18 +130,21 @@ fun HomeScreen(
             }
         }
 
-        // ---- 触发通路选择（m2:3：YouMe / 旧 C++ ABI，同一 RVC 引擎）----
-        item(key = "vc-route") {
+        // ---- 通知栏面板常驻开关（与实时变声开关独立）----
+        item(key = "floating-overlay") {
+            val overlayEnabled = overlayState.enabled
+            val overlayPermitted = overlayState.permitted
+            val overlaySubtitle = when {
+                !overlayPermitted -> "未授权「显示在其他应用上层」；点击前往授权（面板需悬浮在游戏上方）"
+                overlayEnabled -> "已开启 · 点通知栏常驻通知，居中弹出控制面板；再点通知收起"
+                else -> "已关闭 · 开启后通过通知栏常驻通知打开控制面板（与实时变声开关独立）"
+            }
             Card(
                 modifier = Modifier
                     .padding(horizontal = 12.dp)
-                    .padding(bottom = 8.dp).fillMaxWidth(),
-                onClick = {
-                    vm.setVcRoute(
-                        if (vcRouteLegacy) VoiceChangeHook.ROUTE_YOUME
-                        else VoiceChangeHook.ROUTE_LEGACY,
-                    )
-                },
+                    .padding(bottom = 8.dp)
+                    .fillMaxWidth(),
+                onClick = { FloatingOverlay.setEnabled(context, !overlayEnabled) },
             ) {
                 Row(
                     modifier = Modifier
@@ -152,32 +154,22 @@ fun HomeScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (vcRouteLegacy) "旧 C++ ABI 触发 · 已开启"
-                            else "旧 C++ ABI 触发 · 已关闭（YouMe）",
+                            text = if (overlayEnabled) "通知栏面板 · 已开启" else "通知栏面板 · 已关闭",
                         )
                         Text(
-                            text = if (vcRouteLegacy) {
-                                "switch=on;mode=men;uid;pkg → ComprehensiveVocoderStereo（16k/640B）"
-                            } else {
-                                "当前走 YouMe magicVoiceInfo；打开开关切旧 ABI（运行中切换会先停变声）"
-                            },
+                            text = overlaySubtitle,
                             modifier = Modifier.padding(top = 4.dp),
                         )
                     }
                     Switch(
-                        checked = vcRouteLegacy,
-                        onCheckedChange = {
-                            vm.setVcRoute(
-                                if (it) VoiceChangeHook.ROUTE_LEGACY
-                                else VoiceChangeHook.ROUTE_YOUME,
-                            )
-                        },
+                        checked = overlayEnabled,
+                        onCheckedChange = { FloatingOverlay.setEnabled(context, it) },
                     )
                 }
             }
         }
 
-        // ---- 变声目标 App（多选名单，从设置页挪到首页 ABI 卡片正下方）----
+        // ---- 变声目标 App（多选名单）----
         item(key = "target-apps") {
             val summary = remember(targetApps) {
                 if (targetApps.isEmpty()) {

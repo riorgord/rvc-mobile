@@ -61,6 +61,12 @@ class RvcComposeActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onResume() {
+        super.onResume()
+        // 通知栏面板常驻: 授权后/首页开关为 ON 时拉起前台通知服务(不自动弹出面板, 点击通知才弹出)
+        FloatingOverlay.refresh(this)
+    }
 }
 
 /** 三个 tab 的枚举。 */

@@ -56,7 +56,7 @@ private data class InstalledAppOption(
     val icon: ImageBitmap?,
 )
 
-internal fun targetAppLabel(ctx: Context, target: VoiceChangeHook.Target): String {
+internal fun targetAppLabel(ctx: Context, target: RvcTargets.Target): String {
     return try {
         val pm = ctx.packageManager
         pm.getApplicationLabel(pm.getApplicationInfo(target.packageName, 0)).toString()
@@ -67,16 +67,16 @@ internal fun targetAppLabel(ctx: Context, target: VoiceChangeHook.Target): Strin
 }
 
 /**
- * 目标 App 选择弹窗：LSPosed 管理器风格的可搜索应用列表。
+ * 目标 App 选择弹窗：可搜索应用列表，多选即保存。
  *
  * 多选：勾选即保存；运行时由 VoiceChangeService 跟随前台自动切换触发的目标 UID。
  * 支持「从游戏空间同步」：读取小米游戏空间的已安装游戏并合并进当前名单。
  */
 @Composable
 fun TargetAppPickerDialog(
-    selectedTargets: List<VoiceChangeHook.Target>,
+    selectedTargets: List<RvcTargets.Target>,
     onDismiss: () -> Unit,
-    onSelectionChange: (List<VoiceChangeHook.Target>) -> Unit,
+    onSelectionChange: (List<RvcTargets.Target>) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -117,7 +117,7 @@ fun TargetAppPickerDialog(
         val next = if (checked) {
             selected.filterNot { it.packageName == app.packageName }
         } else {
-            selected + VoiceChangeHook.Target(app.uid, app.packageName)
+            selected + RvcTargets.Target(app.uid, app.packageName)
         }
         selected = next
         onSelectionChange(next)
@@ -142,7 +142,9 @@ fun TargetAppPickerDialog(
                 }
                 val currentApps = apps
                 val known = currentApps.mapTo(HashSet()) { it.packageName }
-                val missing = result.games.filter { it.packageName !in known }
+                val missing = result.games.filter {
+                    it.packageName !in known && it.packageName != context.packageName
+                }
                 if (missing.isNotEmpty()) {
                     val extra = withContext(Dispatchers.IO) {
                         missing.mapNotNull { g ->
@@ -171,7 +173,7 @@ fun TargetAppPickerDialog(
                 var added = 0
                 for (g in result.games) {
                     if (merged.none { it.packageName == g.packageName }) {
-                        merged.add(VoiceChangeHook.Target(g.uid, g.packageName))
+                        merged.add(RvcTargets.Target(g.uid, g.packageName))
                         added++
                     }
                 }
@@ -339,6 +341,8 @@ private fun loadInstalledApps(context: Context): List<InstalledAppOption> {
         val ai = ri.activityInfo?.applicationInfo ?: continue
         val pkg = ai.packageName ?: continue
         if (pkg.isBlank() || byPackage.containsKey(pkg)) continue
+        // Shizuku 虚拟麦按目标 UID 注入；把自己当目标会截获自身麦克风采集链路，禁止选择。
+        if (pkg == context.packageName) continue
         val label = try {
             val rawLabel: CharSequence? = ri.loadLabel(pm)
             rawLabel?.toString()?.takeIf { it.isNotBlank() }

@@ -1,112 +1,130 @@
 # RVC Mobile
 
-自研 RVC 实时变声引擎(Android)。通过 Magisk/KernelSU 注入小米音频变声处理库并替换原版变声线路，App 内加载角色包（RVC 模型）实时变声，可作用于微信/QQ/游戏等使用系统变声的应用。
+自研 RVC 实时变声引擎（Android）。通过**官方 Shizuku Root 模式**拉起 root helper 提供虚拟麦克风，把目标应用（微信/QQ/游戏等）的录音替换为 RVC 实时变声结果，由 App 内加载角色包（RVC 模型）实时推理。
 
-> 状态:1.0.0-rc2（RC2，兼容新版小米安全中心，待正式发布）。当前仓库为 App 工程 + 模型打包脚本，不包含任何未授权音源。
+> 状态：**1.0.0-rc3（RC3 已构建并在 K50U 覆盖安装、基础回归通过，待正式发布）**。当前唯一机架是官方 Shizuku 虚拟麦（需 Root 模式）；RC2 的旧 root 注入模块（`voicechange_hook_replacer`）与 LSPosed 侧栏（`com.rvc.sidebar`）已退役，不再随 App 分发。`android/app/build.gradle.kts` 已 bump 到 `versionCode 11 / 1.0.0-rc3`，最终 APK 已构建并覆盖安装到 K50U；完整回归勾选项见 `RELEASE.md`，升级与旧模块迁移见 [`RELEASE_NOTES_RC3.md`](./RELEASE_NOTES_RC3.md)。
+> 当前仓库为 App 工程 + 模型打包脚本，不包含任何未授权音源。
 
 ## 致谢
 
 - 感谢**蓝色大肥鱼(DeepSeek)**的辛勤付出(本项目大量代码与调试工作由其协助完成)。
 - RVC 推理/训练代码来自 RVC-Project(Retrieval-based-Voice-Conversion-WebUI,MIT),完整第三方许可见 `THIRD_PARTY_NOTICES.md`。
+- 官方 Shizuku 客户端库来自 RikkaApps/Shizuku(Apache-2.0)，虚拟麦 helper 由官方 Shizuku 的 `newProcess()` 拉起。
 
 ## 特性
 
-- 小米音频变声注入模块 `voicechange_hook_replacer`（5 个系统变声库替换 + `rvc_vc_relay` 开机自启；APK assets 内置）
-- 小米游戏加速侧栏注入变声（LSPosed 模块 `com.rvc.sidebar`；动态捕获面板布局，不依赖安全中心混淆类名；APK assets 内置，设置页「安装 / 更新侧栏模块」一键 root 安装/更新；启用与作用域 `com.miui.securitycenter` 需在 LSPosed 中操作）
-- 实时 RVC 流式推理（QNN/HTP NPU 加速）
-- F0 音高提取器可选：快速（FCPE）/ 标准（RMVPE）；支持亮度/高频补偿（0~100）
-- 目标应用选择与前台识别：按前台应用自动切换生效目标，首页与常驻通知显示「当前生效：<应用名>」
-- 触发线路：YouMe（`magicVoiceInfo`）/ 旧 C++ ABI（`switch=on;mode=men`），共用同一 RVC 引擎
-- 支持手机端 App 内「完全卸载 / 恢复原版变声」（无需 adb）：停止变声并复位触发参数、移除侧栏 LSPosed 模块与注入模块、删除侧栏缓存，并提示重启恢复原版系统变声库（前台服务 + 常驻通知；首次启动引导将省电策略设为「无限制」）
-- 引擎致命失败时自动停止服务、清除系统触发并回退原声，同时展示错误 + 异常通知
-- 角色包：单 zip 导入/导出，本地管理
-- 共享件（hubert/rmvpe/fcpe/df3r + periphery）首启在线下载，支持抱脸/魔塔双镜像
-- catalog.json 在线索引：按设备 SoC 自动过滤可用资源
+- **Shizuku 虚拟麦机架**：官方 Shizuku Root 模式拉起 root helper（`uid=0`），按目标 App UID 创建 AudioPolicy 回环注入；helper 侧以目标 UID 采集 48kHz 单声道 PCM 交给 App，App 经 RVC 推理后回写目标 UID 的录音链路；空闲时写 -80dBFS 舒适噪声
+- **目标应用选择与前台识别**：多选目标 App 名单，按前台应用自动切换生效目标，首页与常驻通知显示「当前生效：<应用名>」
+- **通知栏悬浮控制面板**：`FloatingOverlayService` 提供通知栏常驻通知，点击在游戏/应用上方居中弹出/收起控制面板；需授予「显示在其他应用上层」权限，与实时变声开关独立
+- **实时 RVC 流式推理**（QNN/HTP NPU 加速）
+- **F0 音高提取器可选**：快速（FCPE）/ 标准（RMVPE）；支持亮度/高频补偿（0~100）
+- **参数可调**：变调 key、rms、检索 index 比例、protect、F0 算法、亮度；参数在下次开启变声时生效
+- **角色包**：单 zip 导入/导出，本地角色管理与切换
+- **共享件与在线目录**：`shared.zip`（hubert/rmvpe/fcpe/df3r + periphery）首启/按需在线下载，支持抱脸/魔塔双镜像；`catalog.json` 在线索引按设备 SoC 过滤
+- **异常处理**：引擎/传输致命失败或用户停止时自动释放目标 App 的虚拟麦注入，恢复原声，并展示错误 + 异常通知
+- **后台运行引导**：首次启动引导将省电策略设为「无限制」；设置页「后台运行设置」可再次进入应用详情
 
-## 设备兼容性与安装拦截
+## 设备兼容性与支持边界
 
-> 两个维度分开看：catalog 的 `devices` 表 = **NPU 推理支持**（哪些 SoC 有编译好的共享件）；下表 = **注入模块安装门槛**（系统环境是否符合新替换线路）。两者都满足才能完整使用。
+### 当前唯一机架：官方 Shizuku 虚拟麦
 
-### 已验证基线（开发机实测）
+当前版本只支持**官方 Shizuku + Root 模式**：
 
-| 项目 | K50 Ultra 基线 | K80 Pro 基线 |
-|---|---|---|
-| 机型 | Redmi K50 Ultra（22081212C） | Redmi K80 Pro（24122RKC7C） |
-| SoC / NPU | SM8475（骁龙 8+ Gen 1）/ QNN HTP V69 | SM8750（骁龙 8 Elite）/ QNN HTP V79 |
-| 系统 | Android 12（SDK 31）/ MIUI 13 | HyperOS 3.0.3（Android 16） |
-| Root | Magisk | KernelSU |
-| 目标库 | 存在 5 个小米变声目标路径之一（`libvoicechange` / `libXiaoMiMagicVoice` / `libYouMeMagicVoiceEngine`，位于 `system/lib64` 与 `system_ext/lib64`） | 同左 |
+1. 手机已 root（Magisk/KernelSU，或其他可启动官方 Shizuku Root 服务的 root 环境）；
+2. 已安装官方 Shizuku（`moe.shizuku.privileged.api`）并启动 **Root 模式**服务；
+3. 本 App 已获 Shizuku 授权；helper 检查自身 `uid=0` 且具备音频路由所需权限。
 
-> 新注入模块不再依赖 `audio.primary.*.so`、音频 HAL 代际（Legacy/HIDL/AIDL）或内核后缀；旧 HAL 桥接（`audio.primary.rvc.so` / 24681）已从 App 退役。
+已实测基线：
 
-### 安装拦截策略（App 内保守判定）
+| 项目 | K50 Ultra 基线 |
+|---|---|
+| 机型 | Redmi K50 Ultra（22081212C） |
+| SoC / NPU | SM8475（骁龙 8+ Gen 1）/ QNN HTP V69 |
+| 系统 | Android 12（SDK 31）/ MIUI 13 |
+| Root | Magisk |
+| 机架验证 | 官方 Shizuku Root 模式（helper `uid=0`）+ 本 App 虚拟麦：2026-12-22/23 真机验证通过（微信语音变声、目标录音启停队列复位） |
 
-点击「安装 / 更新变声注入模块」时按以下顺序判定，不满足条件会弹窗拦截：
+其他设备状态：
 
-| 档位 | 判定条件 | 表现 |
-|---|---|---|
-| 🟢 放行 | Magisk + 小米目标变声库存在 + Android 12 | 直接安装 |
-| 🟡 风险确认 | KernelSU 环境；或 Android 非 12 / 非 MIUI13 基线 | 弹窗 + 10 秒倒计时 + 勾选「我已阅读并理解上述风险」后放行 |
-| 🔴 拦截 | 未获得 root 授权；或 5 个目标变声库均不存在 | 仅「退出」，不可跳过 |
+- **K80 Pro（HyperOS 3.0.3 / Android 16 / KernelSU）的旧 RC2 root hook + 侧栏验证是历史结果，不适用于 RC3 新机架**；当前官方 Shizuku 虚拟麦机架尚未在 K80 Pro / HyperOS 上验证，发布前不要写成已支持。
+- 其他未验证 ROM / KernelSU / HyperOS 环境按未验证处理，需要真机确认。
 
-> K80 Pro（HyperOS 3.0.3 + KernelSU）已验证可用；App 当前保守策略仍将 KernelSU 以及非 Android 12 / 非 MIUI13 环境列为黄档确认，其他未验证的 HyperOS/KernelSU 组合安装前仍需确认。小米目标变声库缺失时模块无法生效，直接拦截。
+### Shizuku 支持边界
 
-### 权限与后台保活
+- **只使用官方 Shizuku**，不包含、不支持任何 Shizuku fork、CVE-2024-31317 提权或自动提权方案。
+- 虚拟麦依赖 `MODIFY_AUDIO_ROUTING`，且当前 helper **要求 Root 模式（`uid=0`）**。
+- **MIUI 13（Android 12，K50U 基线）无 root 不可用**：官方 Shizuku 的 ADB 模式（shell `uid=2000`）缺少 `MODIFY_AUDIO_ROUTING`，`registerAudioPolicy()` 会失败。
+- 官方 Shizuku ADB 模式仅在系统给 shell 相应权限的 ROM 上可能成立；历史 Redmi Note 11T Pro（MIUI14 / Android 13）探针曾拿到 `uid=2000` → `MODIFY_AUDIO_ROUTING=true` → `POLICY_OK`，但**当前 RC3 helper 明确要求 uid=0，不支持 ADB 模式**，该探针仅作研究记录，不是产品支持承诺。
+- 授权/服务/权限检查失败时，App 只提示继续使用官方 Shizuku Root 模式，不尝试 fork/CVE/自动提权。
 
-- `MODIFY_AUDIO_SETTINGS`：写入系统变声触发参数（必需）。
-- `POST_NOTIFICATIONS`：前台服务常驻通知与引擎异常通知；Android 13+ 需用户授权通知权限。
-- `PACKAGE_USAGE_STATS`：读取前台应用事件，用于按目标 App 自动切换生效变声；有 root 时由 App 自动执行 appops 授权。
-- `RECORD_AUDIO`：试听/隐藏调试页的实时录音测试与麦克风前台服务。
-- `MANAGE_EXTERNAL_STORAGE` / 网络：角色包、共享件与在线目录。
-- 首次启动会弹出一次「开启后台无限制」引导（应用信息 → 省电策略 → 无限制；部分系统还需允许自启动）；之后可在设置页「后台运行设置」再次进入应用详情。
-- 若安装了墓碑 / NoActive 等第三方冻结工具，请将 RVC Mobile 加入白名单放行；省电策略设为「无限制」不能替代白名单，否则变声引擎可能卡在启动中。
-- 保活：前台服务常驻通知；使用 MIUI「无限制」并避免从最近任务划掉 RVC Mobile（不拆进程、不使用透明悬浮窗/Activity）。
+### NPU 共享件支持（按 SoC 过滤，仅推理侧）
 
-### 卸载 / 恢复原版变声（手机端操作，无需 adb）
-
-产品由两部分组成：`com.rvc.app`（RVC Mobile）与 `com.rvc.sidebar`（侧栏 LSPosed 模块 APK，独立安装），系统侧还有 Magisk/KernelSU 注入模块 `voicechange_hook_replacer`。Android 在系统设置里卸载 App 时不会执行 App 清理逻辑，所以请先在 RVC Mobile 内清理系统组件：
-
-1. 打开 RVC Mobile → **设置** → **恢复原版 / 卸载** → **完全卸载 / 恢复原版变声** → **确认清理**。
-2. App 会自动执行（需 root 授权）：
-   - 停止变声/试听，复位系统触发参数；
-   - 卸载侧栏 LSPosed 模块 `com.rvc.sidebar`（失败时会提示到系统设置手动卸载）；
-   - 运行注入模块 `uninstall.sh` 清理中继进程/socket/运行目录，并写入 `remove` 标记（Magisk/KernelSU 重启时移除模块并恢复原版系统库）；
-   - 删除 `/data/system/rvc_sidebar_cache.json`，并禁止清理后再次回写缓存。
-3. 点 **立即重启**。重启后原版系统变声库恢复，注入模块目录与缓存消失；侧栏模块已卸载，LSPosed 不再加载它。
-4. 重启后到系统设置正常卸载 **RVC Mobile**（`com.rvc.app`）；其私有数据/角色/模型随系统卸载一起清除。
-
-> 说明：
-> - 如果已经直接卸载了 RVC Mobile：仍需在 Magisk/KernelSU 管理器里移除 `Xiaomi VoiceChange Hook Replacer`（或 `voicechange_hook_replacer`）并重启，并在系统设置卸载 `com.rvc.sidebar`；侧栏缓存在 root 文件管理器删除 `/data/system/rvc_sidebar_cache.json`（新版模块的 `uninstall.sh` 也会自动删）。LSPosed 管理器里若残留已卸载模块的条目，关闭/清除该模块作用域即可。
-> - 重启前不要重新打开变声功能；清理后 App 已标记完成，不会再重建侧栏缓存。
-> - 本流程无需 adb、无需电脑；需要手机已 root（Magisk 或 KernelSU）。
-
-### NPU 共享件支持(按 SoC 过滤)
+> 此表只表示 RVC 推理共享件/模型编译支持，不等同于新 Shizuku 虚拟麦机架在该设备已验证。
 
 | SoC | soc_id | HTP 版本 | 设备示例 | 状态 |
 |---|---|---|---|---|
-| sm8475 | 42 | V69 | 骁龙 8+ Gen 1 | ✅ 已实测(K50U) |
+| sm8475 | 42 | V69 | 骁龙 8+ Gen 1 | ✅ 已实测（K50U） |
 | sm8450 | 36 | V69 | 骁龙 8 Gen 1 | ⚠ 配置模板，未编译/未实测 |
 | sm8550 | 43 | V73 | 骁龙 8 Gen 2 | ⚠ 配置模板，未编译/未实测 |
 | sm8650 | 57 | V75 | 骁龙 8 Gen 3 | ⚠ 配置模板，未编译/未实测 |
-| sm8750 | 69 | V79 | 骁龙 8 Elite | ✅ 已实测(K80 Pro / HyperOS + KernelSU) |
+| sm8750 | 69 | V79 | 骁龙 8 Elite | ✅ 推理共享件曾在 K80 Pro 实测；新机架未验证 |
 | sm8850 | 87 | V81 | 骁龙 8 Elite Gen 5 | ⚠ 配置模板，未编译/未实测 |
+
+## 权限与后台保活
+
+- `MODIFY_AUDIO_ROUTING`：虚拟麦注入所需音频路由权限；由官方 Shizuku Root helper 实际使用，App 本身不直接调用路由注入（Manifest 中声明供 helper/安装识别）。
+- `RECORD_AUDIO`：角色试听/隐藏调试页的录音测试，以及前台服务麦克风相关声明；目标 App 的采集由 root helper 以目标 UID 完成。
+- `SYSTEM_ALERT_WINDOW`：通知栏悬浮控制面板需要「显示在其他应用上层」权限，用户可在首页开关或系统设置授权。
+- `PACKAGE_USAGE_STATS`：读取前台应用事件，用于按目标 App 自动切换生效变声；有 root 时由 App 自动执行 appops 授权。
+- `POST_NOTIFICATIONS`：前台服务常驻通知与异常通知；Android 13+ 需用户授权通知权限。
+- `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_MICROPHONE` / `FOREGROUND_SERVICE_SPECIAL_USE`：实时变声前台服务与悬浮面板服务。
+- `EXECUTE_PRIVATE_BINARY`：QNN 非签名 PD（unsigned PD）执行应用私有原生二进制需要。
+- `MANAGE_EXTERNAL_STORAGE` / 网络：角色包、共享件与在线目录读写/下载。
+- 首次启动会弹出一次「开启后台无限制」引导（应用信息 → 省电策略 → 无限制；部分系统还需允许自启动）；之后可在设置页「后台运行设置」再次进入应用详情。
+- 若安装了墓碑 / NoActive 等第三方冻结工具，请将 RVC Mobile 加入白名单放行；省电策略设为「无限制」不能替代白名单，否则变声引擎可能卡在启动中。
+- 保活：前台服务常驻通知；使用 MIUI「无限制」并避免从最近任务划掉 RVC Mobile。通知栏悬浮面板是显式的 `SYSTEM_ALERT_WINDOW` 悬浮窗，需单独授权，与实时变声开关互不强绑。
+
+## 卸载 / 恢复原声（RC3）
+
+RC3 不改系统库、不安装 Magisk/KernelSU 模块、不安装 LSPosed 模块，也不写系统变声触发参数，因此 App 自身不需要清理系统分区：
+
+1. 在 RVC Mobile 关闭「实时变声」大开关（服务会停止、释放 AudioPolicy 注入、目标 App 自动恢复原声）；
+2. 关闭通知栏悬浮面板开关并关闭相关通知；
+3. 到系统设置正常卸载 **RVC Mobile**（`com.rvc.app`）；
+4. 如需彻底移除 Shizuku，可在系统设置卸载官方 Shizuku 或撤销本 App 的 Shizuku 授权。
+
+> 如果手机此前装过 RC2 或更早版本的 root hook / 侧栏 / HAL 模块，**必须先按下一节手动清理**；RC3 不再包含旧模块的卸载入口，也不会自动删除系统里遗留的旧模块。
+
+## 从 RC2 升级 / 旧机架清理（重要）
+
+RC2 的旧架构会在系统里留下 root 模块 / LSPosed 模块 / 缓存；RC3 已删除这些旧代码和安装/清理资产。直接覆盖安装 RC3 不会替用户清理它们，请在升级前（或至少在重启前）手工处理：
+
+1. 先在旧 RVC Mobile 停止实时变声并关闭悬浮面板（若装有旧面板/侧栏）；
+2. 卸载旧侧栏 LSPosed 模块 `com.rvc.sidebar`（系统设置中卸载对应 APK，并在 LSPosed 管理器中停用/移除作用域条目）；
+3. 在 Magisk 或 KernelSU 管理器中移除旧的变声注入模块（如 `voicechange_hook_replacer` / `Xiaomi VoiceChange Hook Replacer`；更早装过旧 HAL 模块的也一并移除）；
+4. 用 root 文件管理器删除旧缓存 `/data/system/rvc_sidebar_cache.json`（若存在）；
+5. **重启手机**，确认旧模块挂载与替换库已卸载、原版系统变声库恢复；仅删除模块目录而不重启，旧挂载可能仍在运行；
+6. 安装并打开官方 Shizuku，启动其 **Root 模式**服务并授权给 RVC Mobile；
+7. 安装 RC3 APK，按设置页状态确认 Shizuku 服务/授权正常后再开启实时变声。
+
+> 更早的旧 HAL 方案（`audio.primary.*.so` / `rvc_module.zip` / 24681 端口）早已退役；如系统仍有残留模块，同样在 root 管理器中移除并重启后再使用 RC3。
 
 ## 仓库结构
 
 ```
 android/                 Android App 工程
-  app/src/main/assets/     APK 内置资源(testdata / voicechange_hook_replacer.zip / rvc_sidebar.apk)
+  app/src/main/assets/     testdata 测试数据（不再内置 sidebar APK / voicechange hook zip）
   app/src/main/jniLibs/    QNN/HTP 运行库(含 V69~V81 skel/stub 等)
-  app/src/main/java/...    Kotlin 源码
+  app/src/main/java/...    Kotlin/Java 源码（含 shizuku/ helper、overlay/ 悬浮面板）
 model-builder/            RVC 模型转换/打包工具
   build_shared.py          shared.zip 打包脚本(含 LICENSES)
   convert.py               ONNX -> QNN DLC 转换
   shared_src/              共享件源文件(不入库,gitignore)
-  LICENSES/               许可证文本(随 shared.zip 分发)
-sidebar_lsposed/          LSPosed 侧栏模块源码(构建后作为 assets/rvc_sidebar.apk 打包)
-voicechange-hook/         变声注入模块源码(Magisk/KernelSU;打包为 voicechange_hook_replacer.zip)
+  LICENSES/                许可证文本(随 shared.zip 分发)
+native/                   QNN 原生封装源码（需自备 QNN SDK 头文件）
 LICENSE                   App 代码许可证(GPL-3.0)
 THIRD_PARTY_NOTICES.md    第三方组件与许可声明
+RELEASE_NOTES_RC3.md      RC3 发布/迁移说明
 ```
 
 ## 构建
@@ -144,6 +162,8 @@ cd android
 # 注意:删除/变更 assets 里的大文件后必须 clean 重建,否则 APK 会虚胖
 ```
 
+> RC3 版本已 bump 为 `versionCode 11 / 1.0.0-rc3`；最终发布 APK（81,218,031 bytes，SHA256 `52D5E3C6E8F1AF7B44823B86BC1170D5C551334A81B3080A93B315A754B7CD12`）已构建并在 K50U 覆盖安装验证；构建/签名/真机回归记录与剩余待测项见 `RELEASE.md`。
+
 ### 共享件打包
 
 ```bash
@@ -166,6 +186,7 @@ python model-builder/build_shared.py \
 
 - App 代码:**GPL-3.0**(见 `LICENSE`)
 - 共享件:MIT + Apache-2.0 混合(详见 `THIRD_PARTY_NOTICES.md`)
+- 官方 Shizuku 客户端库（`dev.rikka.shizuku:api/provider`）：Apache-2.0
 - 角色包:仅收录有明确授权/版权干净的模型。
 
 ## 红线

@@ -45,7 +45,8 @@ class VoiceChangeRvcEngine(
     private val pProt: Float = 0.4f,
     private val pF0: String = "rmvpe",
     private val pBrightness: Int = 0,
-) : HookRvcBridge.Handler {
+    private val transport: RvcTransport,
+) : RvcTransport.Handler {
 
     companion object {
         const val TAG = "RvcVcEngine"
@@ -60,7 +61,7 @@ class VoiceChangeRvcEngine(
         const val LEAD_FRAMES = 5
         const val MAX_INPUT_QUEUE_FRAMES = 240
         const val MAX_INPUT_QUEUE_BYTES = 8 * 1024 * 1024
-        const val MAX_OUTPUT_PAYLOAD = HookRvcBridge.MAX_PAYLOAD
+        const val MAX_OUTPUT_PAYLOAD = RvcTransport.MAX_PAYLOAD
     }
 
     /**
@@ -228,7 +229,7 @@ class VoiceChangeRvcEngine(
         }
     }
 
-    // ---------------- HookRvcBridge.Handler ----------------
+    // ---------------- RvcTransport.Handler ----------------
 
     override fun onConnected() {
         Log.i(TAG, "bridge connected engineReady=$engineReady")
@@ -274,7 +275,9 @@ class VoiceChangeRvcEngine(
         }
     }
 
-    override fun onInput(frame: HookRvcBridge.Frame) {
+    override fun isInputReady(): Boolean = engineReady && engineError == null
+
+    override fun onInput(frame: RvcTransport.Frame) {
         val payload = frame.payload
         val frames = frame.frames
         if (frames <= 0) return
@@ -342,8 +345,8 @@ class VoiceChangeRvcEngine(
         while (remaining > 0) {
             val n = minOf(remaining, maxSamplesPerCh.toLong()).toInt()
             val payload = ByteArray(n * ch * 2) // 全 0 = PCM16 静音
-            val frame = HookRvcBridge.Frame(fs, ch, fmt, generation, payload)
-            if (HookRvcBridge.sendOutput(frame)) {
+            val frame = RvcTransport.Frame(fs, ch, fmt, generation, payload)
+            if (transport.sendOutput(frame)) {
                 total += n
                 remaining -= n
             } else {
@@ -368,8 +371,8 @@ class VoiceChangeRvcEngine(
             val n = minOf(leftSamples, maxSamplesPerCh)
             val nBytes = n * bytesPerSampleFrame
             val payload = if (off == 0 && nBytes == pcm.size) pcm else pcm.copyOfRange(off, off + nBytes)
-            val frame = HookRvcBridge.Frame(fs, ch, HookRvcBridge.FORMAT_PCM16, generation, payload)
-            if (!HookRvcBridge.sendOutput(frame)) {
+            val frame = RvcTransport.Frame(fs, ch, RvcTransport.FORMAT_PCM16, generation, payload)
+            if (!transport.sendOutput(frame)) {
                 sendFailures++
                 Log.w(TAG, "sendPcm failed gen=$generation n=$n samples=$leftSamples left total_fail=$sendFailures")
                 return false
@@ -508,7 +511,7 @@ class VoiceChangeRvcEngine(
 
     private fun processChunk(c: InputChunk) {
         val mod = api ?: return
-        if (c.format != HookRvcBridge.FORMAT_PCM16) return
+        if (c.format != RvcTransport.FORMAT_PCM16) return
         // 防御：若 reset 消息还没处理/配置不一致，先按当前块更新本地会话参数。
         if (procResetGen != c.generation || procOutFs != c.sampleRate ||
             procOutCh != c.channels) {

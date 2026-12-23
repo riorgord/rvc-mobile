@@ -17,14 +17,18 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- M2 实时变声:麦克风采集 + 音频输出 -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <!-- m1 替换原版变声:用 AudioManager.setParameters 触发系统变声(YouMe/旧 ABI) -->
-    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- Shizuku Root helper 需要音频路由权限；App 本身不直接使用该权限 -->
+    <uses-permission
+        android:name="android.permission.MODIFY_AUDIO_ROUTING"
+        tools:ignore="ProtectedPermissions" />
     <!-- 多选目标 App 前台自动切换:UsageStats 事件读取前台包名(root 自动 appops 授权) -->
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
     <!-- 常驻通知(MIUI 防杀) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 通知栏面板: 点通知在游戏上方弹 S2 面板(需要其他应用上层权限) -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <!-- Android 11+ 包可见性:设置页「变声目标 App」选择器需要列出有桌面入口的应用 -->
     <queries>
@@ -32,6 +36,8 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <!-- 官方 Shizuku（默认机架）状态检测 / 打开引导 -->
+        <package android:name="moe.shizuku.privileged.api" />
     </queries>
 
     <application
@@ -54,22 +60,40 @@
             </intent-filter>
         </activity>
 
-        <!-- m1:2 替换线路前台服务骨架（常驻通知 + 显式开关）
-             m3:2:对 LSPosed 侧栏模块(system uid)开放显式启动/停止;角色/参数随 Intent 传入。 -->
+        <!-- 实时变声前台服务：Shizuku 虚拟麦（需 microphone FGS 后台采集）。 -->
         <service
             android:name=".VoiceChangeService"
             android:exported="true"
-            android:foregroundServiceType="specialUse">
+            android:foregroundServiceType="specialUse|microphone">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="voice_change_engine" />
         </service>
 
-        <!-- m3:2 侧栏控制服务:角色/参数/状态查询 + 长按试听(麦克风 FGS)。仅绑定/显式启动。 -->
+        <!-- 悬浮面板/试听控制服务:角色/参数/状态查询 + 长按试听(麦克风 FGS)。仅绑定/显式启动。 -->
         <service
             android:name=".RvcControlService"
             android:exported="true"
             android:foregroundServiceType="microphone" />
+
+        <!-- 通知栏面板常驻服务: 一条保活通知 + 点击切换居中弹出/收起 S2 面板; 无贴边胶囊/热区 -->
+        <service
+            android:name=".overlay.FloatingOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="floating_overlay" />
+        </service>
+
+        <!-- 官方 Shizuku 客户端 provider（仅授权/绑定 Shizuku 服务，不自行启动服务） -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:multiprocess="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
     </application>
 
