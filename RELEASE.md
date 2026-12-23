@@ -86,8 +86,8 @@
 
 ## 6. 已知限制（发布说明中声明）
 
-- **机架范围**：当前仅支持官方 Shizuku **Root 模式** helper（`uid=0`）+ `MODIFY_AUDIO_ROUTING`；官方 Shizuku ADB/shell 模式（`uid=2000`）不支持，当前 helper 会拒绝非 root 身份；不使用也不支持任何 Shizuku fork / CVE-2024-31317 / 自动提权。
-- **设备基线**：新 Shizuku 虚拟麦机架只在 Redmi K50 Ultra（SM8475 / Android 12 / MIUI13 / Magisk）实测；K80 Pro / HyperOS 3.0.3 / KernelSU 及其他 ROM 未验证，旧 RC2 上 K80 Pro 的 root hook/侧栏验证不能沿用。
+- **机架范围**：当前仅支持官方 Shizuku **Root 模式** helper（`uid=0`）+ `MODIFY_AUDIO_ROUTING`。K50U / MIUI13 权限特殊，shell/ADB 模式（`uid=2000`）缺少 `MODIFY_AUDIO_ROUTING`，因此采用 Root 模式；据现有资料/历史研究探针，MIUI14 及以上部分机型的 ADB 模式才可能取得该权限（不能作通用承诺），**HyperOS 3（OS3）/ K80 Pro 的 ADB 模式测试尚未进行**。当前 helper 会拒绝非 root 身份、未接入 ADB 模式；不使用也不支持任何 Shizuku fork / CVE-2024-31317 / 自动提权。
+- **设备基线**：新 Shizuku 虚拟麦机架只在 Redmi K50 Ultra（SM8475 / Android 12 / MIUI13 / Magisk）实测；K80 Pro / HyperOS 3.0.3 / KernelSU 及其他 ROM 未验证（Root 模式与 ADB 模式均未测试），旧 RC2 上 K80 Pro 的 root hook/侧栏验证不能沿用。
 - **RC2 → RC3 迁移**：旧 root hook / LSPosed 侧栏 / 更早 HAL 模块与缓存不会由 RC3 自动清理，必须按 README 手工移除并**重启**后再使用；RC3 本身不写系统库、不装 root/LSPosed 模块。
 - **延迟与尾音**：helper 引擎按 370ms 块处理 + Python 推理平均 ~302ms（最大 ~660ms），端到端固有尾部延迟约 0.67–1s；松开录音/`stopInput()` 之后才产出的尾字可能无法写回已关闭的目标录音，用户已接受为暂时行为（队列侧已做到短语音 `dropped=0` / `queue=0`，残余吞字不是队列丢弃）。
 - **队列保护**：为防延迟无限累积，输出队列上限为 2 个 370ms chunk（约 0.74s）；空闲/非目标录音时丢弃引擎输出；目标录音启停切换时清队列并递增 epoch；若未来在长时间连续录音中消费持续慢于生产，仍可能触发最旧 chunk 丢弃保护。

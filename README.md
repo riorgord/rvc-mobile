@@ -46,15 +46,15 @@
 
 其他设备状态：
 
-- **K80 Pro（HyperOS 3.0.3 / Android 16 / KernelSU）的旧 RC2 root hook + 侧栏验证是历史结果，不适用于 RC3 新机架**；当前官方 Shizuku 虚拟麦机架尚未在 K80 Pro / HyperOS 上验证，发布前不要写成已支持。
+- **K80 Pro（HyperOS 3.0.3 / Android 16 / KernelSU）的旧 RC2 root hook + 侧栏验证是历史结果，不适用于 RC3 新机架**；当前官方 Shizuku 虚拟麦机架在 K80 Pro / HyperOS 上的 **Root 模式与 ADB 模式都尚未测试**，发布前不要写成已支持。
 - 其他未验证 ROM / KernelSU / HyperOS 环境按未验证处理，需要真机确认。
 
 ### Shizuku 支持边界
 
 - **只使用官方 Shizuku**，不包含、不支持任何 Shizuku fork、CVE-2024-31317 提权或自动提权方案。
 - 虚拟麦依赖 `MODIFY_AUDIO_ROUTING`，且当前 helper **要求 Root 模式（`uid=0`）**。
-- **MIUI 13（Android 12，K50U 基线）无 root 不可用**：官方 Shizuku 的 ADB 模式（shell `uid=2000`）缺少 `MODIFY_AUDIO_ROUTING`，`registerAudioPolicy()` 会失败。
-- 官方 Shizuku ADB 模式仅在系统给 shell 相应权限的 ROM 上可能成立；历史 Redmi Note 11T Pro（MIUI14 / Android 13）探针曾拿到 `uid=2000` → `MODIFY_AUDIO_ROUTING=true` → `POLICY_OK`，但**当前 RC3 helper 明确要求 uid=0，不支持 ADB 模式**，该探针仅作研究记录，不是产品支持承诺。
+- **MIUI 13（Android 12，K50U 基线）权限特殊、无 root 不可用**：官方 Shizuku 的 ADB 模式（shell `uid=2000`）缺少 `MODIFY_AUDIO_ROUTING`，`registerAudioPolicy()` 会失败，因此 K50U 基线采用官方 Shizuku **Root 模式**。
+- 据现有资料/历史研究探针，MIUI14 及以上的部分机型 ADB 模式才可能取得该权限（例如 Redmi Note 11T Pro MIUI14 / Android 13 探针曾拿到 `uid=2000` → `MODIFY_AUDIO_ROUTING=true` → `POLICY_OK`），但不能当作通用承诺；**HyperOS 3（OS3）/ K80 Pro 的 ADB 模式测试尚未进行**。当前 RC3 helper 明确要求 uid=0，**未接入 ADB 模式**，该探针仅作研究记录，不是产品支持承诺。
 - 授权/服务/权限检查失败时，App 只提示继续使用官方 Shizuku Root 模式，不尝试 fork/CVE/自动提权。
 
 ### NPU 共享件支持（按 SoC 过滤，仅推理侧）

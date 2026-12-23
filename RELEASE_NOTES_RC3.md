@@ -15,7 +15,7 @@
   - helper 通过隐藏 `AudioPolicy` 为当前目标 UID 注册回环注入，把变声 PCM 写入目标 App 的录音链路；队列为空时写 -80dBFS 舒适噪声；
   - 服务停止或致命失败时释放策略注入，目标 App 自动恢复原声。
 - **目标应用**：支持多选目标 App 名单，按前台应用自动切换注入目标；首页/通知显示当前生效应用。
-- **前提**：手机已 root；官方 Shizuku 运行于 **Root 模式**且已授权本 App；helper 能取得 `MODIFY_AUDIO_ROUTING`。**不支持**官方 Shizuku ADB/shell 模式（当前 helper 要求 uid=0），也不使用任何 Shizuku fork 或 CVE-2024-31317 提权。
+- **前提**：手机已 root；官方 Shizuku 运行于 **Root 模式**且已授权本 App；helper 能取得 `MODIFY_AUDIO_ROUTING`。**为什么用 Root 模式**：K50U 基线是 MIUI13（Android 12），权限策略特殊，官方 Shizuku ADB/shell 模式（`uid=2000`）缺少 `MODIFY_AUDIO_ROUTING`、`registerAudioPolicy()` 会失败，因此采用 Root 模式（`uid=0` helper）。据现有资料/历史研究探针，MIUI14 及以上部分机型的 ADB 模式才可能取得该权限（不能视为通用承诺）；**HyperOS 3（OS3）/ K80 Pro 的 ADB 模式测试尚未进行**，当前 RC3 未接入 ADB 模式，也不使用任何 Shizuku fork 或 CVE-2024-31317 提权。
 
 ### 通知栏悬浮控制面板
 
@@ -73,8 +73,8 @@ RC3 不改系统库、不装 root/LSPosed 模块、不写系统触发参数，�
 - **已验证（2026-12-23 最终 RC3 APK）**：Redmi K50 Ultra（SM8475 / Android 12 / MIUI13 / Magisk）+ 官方 Shizuku 13.5.2.r1028 Root 模式。`versionCode 10 → 11 / versionName 1.0.0-rc3` 覆盖安装成功且数据/模型/角色保留，签名一致；设置页版本显示 `1.0.0-rc3` 且旧入口已清理；手机重启后 `/data/adb/modules` 为空、无 `com.rvc.sidebar`、无 `/data/system/rvc_sidebar_cache.json`、无旧 relay；实时变声开启后 helper `uid=0`/`POLICY_REGISTERED rc=0`/目标微信就绪，关闭后 `EOF`/`CAP_STOP`/`POLICY_UNREGISTERED`/`EXIT`；通知栏面板可弹出/最小化；运行中 force-stop 后 App/helper 进程退出。
 - **最终 APK 用户微信验收（2026-12-23）**：K50U + 官方 Shizuku Root + 目标微信实际语音变声，用户确认“**微信没问题**”，听感/实际语音验收通过（残余尾部延迟限制见 §1/§6）。
 - **准备期历史验证**：RC3 准备期 APK 已完成微信实际语音变声打通、队列复位 `dropped=0/queue=0` 与用户听感验收（残余尾部延迟见 §1）。
-- **未验证**：K80 Pro（HyperOS 3.0.3 / KernelSU）或其他 ROM/SoC 的 RC3 新 Shizuku 机架；全新安装、无授权/非 Root/ADB 模式拒绝分支、传输/引擎致命错误提示、多目标切换、参数/角色导入管理、锁屏后台/来电等 `RELEASE.md` 未勾选项。K80 Pro 的旧 RC2 root hook/侧栏验证只属于历史版本，不能当作 RC3 已支持。
-- **不支持**：MIUI13 无 root（官方 Shizuku ADB 模式缺少 `MODIFY_AUDIO_ROUTING`）；任何非官方 Shizuku fork / CVE 提权；当前 helper 也拒绝非 root（`uid!=0`）身份。
+- **未验证**：K80 Pro（HyperOS 3.0.3 / KernelSU）或其他 ROM/SoC 的 RC3 新 Shizuku 机架（**Root 模式与 ADB 模式均未测试**，其中 OS3 / K80 Pro 的 ADB 模式测试尚未进行）；全新安装、无授权/非 Root/ADB 模式拒绝分支、传输/引擎致命错误提示、多目标切换、参数/角色导入管理、锁屏后台/来电等 `RELEASE.md` 未勾选项。K80 Pro 的旧 RC2 root hook/侧栏验证只属于历史版本，不能当作 RC3 已支持。
+- **支持边界**：当前仅接入官方 Shizuku Root 模式 helper（`uid=0`）。MIUI13（K50U）shell/ADB 模式因权限特殊不可用；MIUI14+ 的 ADB 模式权限因 ROM 而异（n11tp MIUI14/A13 历史探针仅供参考，不构成通用承诺）；不使用任何非官方 Shizuku fork / CVE 提权。当前 helper 也拒绝非 root（`uid!=0`）身份。
 - **正式发布前仍需完成**：`RELEASE.md` 中未勾选的回归项补测/确认（全新安装/卸载、未授权/失败分支、参数/角色管理、锁屏后台等）以及正式发布操作。
 
 ## 6. 已知限制摘要
